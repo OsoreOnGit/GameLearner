@@ -84,12 +84,24 @@ jobs:
           patch --batch --fuzz=0 -p1 -d GameLearner < "$RUNNER_TEMP/alpha.patch"
           grep -Fq 'versionCode = 20' GameLearner/app/build.gradle.kts
           test -f GameLearner/app/src/main/java/app/gamelearner/agent/EvolutionPolicy.kt
+      - name: Apply 2.1 Context Lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat patches/v21/context.part.00 patches/v21/context.part.01 patches/v21/context.part.02 patches/v21/context.part.03 > "$RUNNER_TEMP/context.patch.gz"
+          echo "13387b0b250a06847b7e83a616fe9092f3191c5b63c47a57cc7a8d75cf10f70a  $RUNNER_TEMP/context.patch.gz" | sha256sum --check
+          gzip -dc "$RUNNER_TEMP/context.patch.gz" > "$RUNNER_TEMP/context.patch"
+          echo "d8f3415d4d911e5c6edd6d930369b6439505dd26688c3c1dea78bf3a228c7ea3  $RUNNER_TEMP/context.patch" | sha256sum --check
+          patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < "$RUNNER_TEMP/context.patch"
+          patch --batch --fuzz=0 -p1 -d GameLearner < "$RUNNER_TEMP/context.patch"
+          grep -Fq 'versionCode = 21' GameLearner/app/build.gradle.kts
+          test -f GameLearner/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
       - name: Package editable source
-        run: zip -qr GameLearner-2.0-alpha-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
+        run: zip -qr GameLearner-2.1-alpha-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
       - uses: actions/upload-artifact@v4
         with:
-          name: GameLearner-2.0-alpha-source
-          path: GameLearner-2.0-alpha-source.zip
+          name: GameLearner-2.1-alpha-source
+          path: GameLearner-2.1-alpha-source.zip
           if-no-files-found: error
       - name: Build and validate with original signing certificate
         env:
@@ -106,20 +118,20 @@ jobs:
           ./gradlew "-PpreviewKeystore=$key" testDebugUnitTest lintDebug assembleDebug
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | tee "$RUNNER_TEMP/apk-info.txt"
-          grep -Fq "name='app.gamelearner' versionCode='20' versionName='2.0.0-alpha'" "$RUNNER_TEMP/apk-info.txt"
+          grep -Fq "name='app.gamelearner' versionCode='21' versionName='2.1.0-alpha'" "$RUNNER_TEMP/apk-info.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
           grep -qi '16999723eee8867e044d0be248be8a1a60d538003d60f0c73d93836af0e51c17' "$RUNNER_TEMP/cert.txt"
           mkdir -p dist
-          cp "$apk" dist/GameLearner-2.0-alpha.apk
+          cp "$apk" dist/GameLearner-2.1-alpha.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: GameLearner-2.0-alpha
-          path: GameLearner/dist/GameLearner-2.0-alpha.apk
+          name: GameLearner-2.1-alpha
+          path: GameLearner/dist/GameLearner-2.1-alpha.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GameLearner-2.0-alpha-test-reports
+          name: GameLearner-2.1-alpha-test-reports
           path: |
             GameLearner/app/build/test-results/
             GameLearner/app/build/reports/
