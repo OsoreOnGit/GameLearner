@@ -1,0 +1,14 @@
+/** Suppress repeated nonproductive touches for a bounded period. */
+internal class RepeatGuard(private val limit:Int=3,private val now:()->Long={android.os.SystemClock.elapsedRealtime()}){
+    private var key="";private var count=0;private var action:GameAction?=null;private var at=0L
+    fun reset(){key="";count=0;action=null;at=0L}
+    fun record(scene:String,move:GameAction){
+        val old=action
+        val time=now()
+        if(old!=null && time-at<30000L && AdaptivePolicy.sameAction(old,move) && VisualKey.distance(key,scene)<.006)count++
+        else {key=scene;count=1;action=move}
+        at=time
+    }
+    fun blocked(scene:String,move:GameAction):Boolean = count>=limit && now()-at<30000L &&
+        action?.let{AdaptivePolicy.sameAction(it,move)}==true && VisualKey.distance(key,scene)<.006
+}

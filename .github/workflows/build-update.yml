@@ -66,14 +66,18 @@ jobs:
         run: python3 patches/adaptive-0.6.py
       - name: Apply universal game library (0.7)
         run: |
-          git -C GameLearner apply --check ../patches/universal-0.7.patch
-          git -C GameLearner apply ../patches/universal-0.7.patch
+          patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/universal-0.7.patch
+          patch --batch --fuzz=0 -p1 -d GameLearner < patches/universal-0.7.patch
+          grep -Fq 'versionCode = 7' GameLearner/app/build.gradle.kts
+          test -f GameLearner/app/src/main/java/app/gamelearner/game/GameLibrary.kt
+      - name: Apply 0.8 Learning Lab
+        run: python3 patches/learning-0.8.py
       - name: Package editable source
-        run: zip -qr GameLearner-0.7-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
+        run: zip -qr GameLearner-0.8-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
       - uses: actions/upload-artifact@v4
         with:
-          name: GameLearner-0.7-source
-          path: GameLearner-0.7-source.zip
+          name: GameLearner-0.8-source
+          path: GameLearner-0.8-source.zip
           if-no-files-found: error
       - name: Build and validate with original signing certificate
         env:
@@ -89,19 +93,21 @@ jobs:
           chmod +x gradlew
           ./gradlew "-PpreviewKeystore=$key" testDebugUnitTest lintDebug assembleDebug
           apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | tee "$RUNNER_TEMP/apk-info.txt"
+          grep -Fq "name='app.gamelearner' versionCode='8' versionName='0.8.0-preview'" "$RUNNER_TEMP/apk-info.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
           grep -qi '16999723eee8867e044d0be248be8a1a60d538003d60f0c73d93836af0e51c17' "$RUNNER_TEMP/cert.txt"
           mkdir -p dist
-          cp "$apk" dist/GameLearner-0.7-preview.apk
+          cp "$apk" dist/GameLearner-0.8-preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: GameLearner-0.7-preview
-          path: GameLearner/dist/GameLearner-0.7-preview.apk
+          name: GameLearner-0.8-preview
+          path: GameLearner/dist/GameLearner-0.8-preview.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GameLearner-0.7-test-reports
+          name: GameLearner-0.8-test-reports
           path: |
             GameLearner/app/build/test-results/
             GameLearner/app/build/reports/
