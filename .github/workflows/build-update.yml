@@ -1,22 +1,54 @@
 name: Build signed update
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - GameLearner-0.2-adaptive-source.zip
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Validate build inputs
+        env:
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=GameLearner-0.2-adaptive-source.zip
+          if [[ ! -f "$archive" ]]; then
+            echo "::error::Upload $archive to the repository root before building."
+            exit 1
+          fi
+          unzip -tq "$archive"
+          if [[ -z "$PREVIEW_KEYSTORE_BASE64" ]]; then
+            echo "::error::Set the repository Actions secret PREVIEW_KEYSTORE_BASE64 before building."
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$manager" ]]; then
+            manager="$(command -v sdkmanager)"
+          fi
+          test -x "$manager"
+          (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null)
+          "$manager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
       - name: Extract source archive
         run: unzip -q GameLearner-0.2-adaptive-source.zip
-      - name: Install SDK components
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
       - name: Build and validate with original signing certificate
         env:
           PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
@@ -24,7 +56,6 @@ jobs:
         working-directory: GameLearner
         run: |
           set -euo pipefail
-          test -n "$PREVIEW_KEYSTORE_BASE64" || { echo 'Original signing secret is required.'; exit 1; }
           umask 077
           key="$RUNNER_TEMP/gamelearner-preview.keystore"
           trap 'rm -f "$key"' EXIT
