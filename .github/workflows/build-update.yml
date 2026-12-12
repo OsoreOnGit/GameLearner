@@ -62,6 +62,15 @@ jobs:
         run: python3 patches/foreground-0.4.py
       - name: Apply 0.5 structured puzzle and menu learning
         run: python3 patches/learning-0.5.py
+      - name: Apply 0.6 adaptive lab and dashboard
+        run: python3 patches/adaptive-0.6.py
+      - name: Package editable source
+        run: zip -qr GameLearner-0.6-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GameLearner-0.6-source
+          path: GameLearner-0.6-source.zip
+          if-no-files-found: error
       - name: Build and validate with original signing certificate
         env:
           PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
@@ -79,9 +88,17 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
           grep -qi '16999723eee8867e044d0be248be8a1a60d538003d60f0c73d93836af0e51c17' "$RUNNER_TEMP/cert.txt"
           mkdir -p dist
-          cp "$apk" dist/GameLearner-0.5-preview.apk
+          cp "$apk" dist/GameLearner-0.6-preview.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: GameLearner-0.5-preview
-          path: GameLearner/dist/GameLearner-0.5-preview.apk
+          name: GameLearner-0.6-preview
+          path: GameLearner/dist/GameLearner-0.6-preview.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: GameLearner-0.6-test-reports
+          path: |
+            GameLearner/app/build/test-results/
+            GameLearner/app/build/reports/
+          if-no-files-found: ignore
