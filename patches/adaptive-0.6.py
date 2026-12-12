@@ -86,11 +86,8 @@ edit(vision,[
 s=vision.read_text()
 start=s.index("    private fun colorOf(pixel: Int): String {")
 end=s.index("    private fun colorNear(",start)
-s=s[:start]+"    private fun colorOf(pixel: Int): String = PuzzleColors.classify(pixel)
-
-"+s[end:]
-s=s.replace("import android.graphics.Color
-","")
+s=s[:start]+"    private fun colorOf(pixel: Int): String = PuzzleColors.classify(pixel)\n\n"+s[end:]
+s=s.replace("import android.graphics.Color\n","")
 vision.write_text(s)
 
 # Keep semantic evidence indexed per scope and rebuild only after an actual write.
@@ -100,14 +97,9 @@ s=s.replace("    private var inserts = 0","""    private var inserts = 0
     private var yarnDirty=true
     private val yarnExact=HashMap<Pair<String,String>,LongArray>()
     private val yarnGeneral=HashMap<String,LongArray>()""",1)
-s=s.replace("            val id = db.insertOrThrow("experiences", null, values)","            val id = db.insertOrThrow("experiences", null, values)
-            yarnDirty=true",1)
-s=s.replace("    private fun updateCached(id: Long, change: (Recall) -> Recall) {","    private fun updateCached(id: Long, change: (Recall) -> Recall) {
-        yarnDirty=true",1)
-s=s.replace("        if (cacheScope == (game to goal)) return
-        cache.clear()","        if (cacheScope == (game to goal)) return
-        yarnDirty=true
-        cache.clear()",1)
+s=s.replace('            val id = db.insertOrThrow("experiences", null, values)','            val id = db.insertOrThrow("experiences", null, values)\n            yarnDirty=true',1)
+s=s.replace("    private fun updateCached(id: Long, change: (Recall) -> Recall) {","    private fun updateCached(id: Long, change: (Recall) -> Recall) {\n        yarnDirty=true",1)
+s=s.replace("        if (cacheScope == (game to goal)) return\n        cache.clear()","        if (cacheScope == (game to goal)) return\n        yarnDirty=true\n        cache.clear()",1)
 start=s.index("    internal fun yarnEvidence(")
 end=s.index("    data class Stats",start)
 s=s[:start]+'''    internal fun yarnEvidence(game: String, goal: String, state: String, move: String, feature: String): YarnEvidence {
@@ -137,20 +129,13 @@ store.write_text(s)
 
 controller=base/"agent/PlayController.kt"
 edit(controller,[
-    ("    private val screenReader = ScreenReader()", "    private val screenReader = ScreenReader()
-    private val yarnScanner = YarnScanner()"),
+    ("    private val screenReader = ScreenReader()", "    private val screenReader = ScreenReader()\n    private val yarnScanner = YarnScanner()"),
     ("private data class Transition(val id: Long, val key: String, val source: String, val action: GameAction)", "private data class Transition(val id: Long, val key: String, val source: String, val action: GameAction, val sentAt: Long)"),
     ('        steps = 0; recalledSteps = 0; recoveryCount = 0', '''        steps = 0; recalledSteps = 0; recoveryCount = 0
         SessionMonitor.reset(selected.title)
         worker.execute { yarnScanner.clear(); yarnEpisode.clear() }'''),
-    ('        running = true
-        review =', '        running = true
-        SessionMonitor.start()
-        review ='),
-    ('        running = false
-        transition = null', '        running = false
-        SessionMonitor.pause()
-        transition = null'),
+    ('        running = true\n        review =', '        running = true\n        SessionMonitor.start()\n        review ='),
+    ('        running = false\n        transition = null', '        running = false\n        SessionMonitor.pause()\n        transition = null'),
     ('''        if (++recoveryCount >= 12) {
             pause("Paused after repeated retries: $reason")
             return
@@ -293,8 +278,7 @@ edit(controller,[
 # Compact, high-contrast controls. The review bitmap is released on pause/stop.
 service=base/"access/PlayerService.kt"
 edit(service,[
-    ('    private var decision: (() -> Unit)? = null','    private var decision: (() -> Unit)? = null
-    private var decisionDiscard: (() -> Unit)? = null'),
+    ('    private var decision: (() -> Unit)? = null','    private var decision: (() -> Unit)? = null\n    private var decisionDiscard: (() -> Unit)? = null'),
     ('setColor(Color.rgb(23, 32, 43)); cornerRadius = dp(15).toFloat()','setColor(Color.rgb(15, 24, 38)); cornerRadius = dp(18).toFloat()'),
     ('setStroke(dp(1), Color.rgb(87, 130, 119))','setStroke(dp(1), Color.rgb(65, 112, 122))'),
     ('        setTextColor(Color.WHITE); minWidth = 0; minimumWidth = 0','''        setTextColor(Color.rgb(234,245,252)); minWidth = 0; minimumWidth = 0
@@ -344,12 +328,8 @@ edit(service,[
 # Dashboard, live telemetry, selectable pace, diagnostics, and theme refinement.
 main=base/"MainActivity.kt"
 edit(main,[
-    ("import app.gamelearner.agent.ExperienceStore","import app.gamelearner.agent.ExperienceStore
-import app.gamelearner.agent.SessionMonitor"),
-    ('    private lateinit var memoryText: TextView','    private lateinit var memoryText: TextView
-    private lateinit var sessionText: TextView
-    private var nextMemoryRefresh=0L
-    private var memoryRefreshing=false'),
+    ("import app.gamelearner.agent.ExperienceStore","import app.gamelearner.agent.ExperienceStore\nimport app.gamelearner.agent.SessionMonitor"),
+    ('    private lateinit var memoryText: TextView','    private lateinit var memoryText: TextView\n    private lateinit var sessionText: TextView\n    private var nextMemoryRefresh=0L\n    private var memoryRefreshing=false'),
     ('private val backgroundColor = Color.rgb(16, 21, 29)','private val backgroundColor = Color.rgb(11, 17, 28)'),
     ('private val accent = Color.rgb(150, 242, 200)','private val accent = Color.rgb(118, 232, 212)'),
     ('private val muted = Color.rgb(165, 178, 194)','private val muted = Color.rgb(156, 177, 198)'),
@@ -357,7 +337,7 @@ import app.gamelearner.agent.SessionMonitor"),
      'background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(26,39,57),Color.rgb(18,28,43))).apply { cornerRadius=dp(22).toFloat();setStroke(dp(1),Color.rgb(43,61,80)) }'),
     ('if (primary) accent else Color.rgb(40, 54, 71)','if (primary) accent else Color.rgb(36, 52, 72)'),
     ('GAMELEARNER  /  PREVIEW 0.5','GAMELEARNER  /  ADAPTIVE LAB 0.6'),
-    ('Your phone.\nIts next move.','Your game.\nA smarter player.'),
+    ('Your phone.\\nIts next move.','Your game.\\nA smarter player.'),
     ('Local vision AI with a memory of what you teach it.','Private, on-device vision. Adaptive decisions. Continuous play.'),
     ('''        val game = section("01  Choose a game", "Each game keeps its own goal and learning memory.")''',
      '''        val live=section("Session dashboard","Live decisions and outcomes. Counters reset when a new game session is opened.")
@@ -366,10 +346,10 @@ import app.gamelearner.agent.SessionMonitor"),
         live.addView(button("Start selected game",true){begin(true)})
         live.addView(button("Stop active session"){PlayerService.instance?.stopPlaying()})
         live.addView(button("Copy diagnostics"){
-            val report="GameLearner 0.6\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
-                "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
-                "Controls: ${PlayerService.instance!=null}\nStatus: ${PlayerService.status}\n"+
-                SessionMonitor.snapshot.summary()+"\nMemory: "+memoryCount
+            val report="GameLearner 0.6\\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\\n"+
+                "Game: ${selected().packageName}\\nModel: ${settings.modelLabel}\\nGPU: ${settings.useGpu}\\n"+
+                "Controls: ${PlayerService.instance!=null}\\nStatus: ${PlayerService.status}\\n"+
+                SessionMonitor.snapshot.summary()+"\\nMemory: "+memoryCount
             getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(
                 android.content.ClipData.newPlainText("GameLearner diagnostics",report))
             toast("Diagnostics copied. No screenshots or model files included.")
@@ -391,8 +371,7 @@ import app.gamelearner.agent.SessionMonitor"),
         play.addView(pace)
         play.addView(text("Device heat protection is automatic. Fast vision is used only when the known Yarn layout can be verified.",12f,muted))'''),
     ('About adaptive preview 0.5','About Adaptive Lab 0.6'),
-    ('        statusText.text = PlayerService.status','        statusText.text = PlayerService.status
-        sessionText.text=SessionMonitor.snapshot.summary()'),
+    ('        statusText.text = PlayerService.status','        statusText.text = PlayerService.status\n        sessionText.text=SessionMonitor.snapshot.summary()'),
     ('''        if (lastMemoryGame != pkg) {
             lastMemoryGame = pkg
             worker.execute {
@@ -419,3 +398,6 @@ import app.gamelearner.agent.SessionMonitor"),
 theme=root/"app/src/main/res/values/strings.xml"
 theme.write_text(theme.read_text().replace("#96F2C8","#76E8D4").replace("#10151D","#0B111C"))
 (root/"app/src/main/res/drawable/ic_launcher.xml").write_text((v/"ic_launcher.xml").read_text())
+
+edit(root/"app/src/test/java/app/gamelearner/agent/YarnPolicyTest.kt", [
+    ('assertEquals("blocked",FreeMenuPolicy.phase(listOf("Level Complete","Watch Ad")))','assertEquals("win",FreeMenuPolicy.phase(listOf("Level Complete","Watch Ad")))')])
