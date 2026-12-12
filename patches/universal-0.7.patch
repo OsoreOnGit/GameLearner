@@ -1,0 +1,395 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 3a7cc56..21ef1e5 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -11,8 +11,8 @@ android {
+         applicationId = "app.gamelearner"
+         minSdk = 31
+         targetSdk = 35
+-        versionCode = 6
+-        versionName = "0.6.0-preview"
++        versionCode = 7
++        versionName = "0.7.0-preview"
+         ndk { abiFilters += listOf("arm64-v8a") }
+     }
+     compileOptions {
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index e49bacc..9f63155 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -6,6 +6,10 @@
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <queries>
++        <intent>
++            <action android:name="android.intent.action.MAIN" />
++            <category android:name="android.intent.category.LAUNCHER" />
++        </intent>
+         <package android:name="com.combo.yarnflow" />
+         <package android:name="com.horus.yarn.loop" />
+         <package android:name="com.erroatech.yarn_loop" />
+diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
+index b8e4f2a..570d29f 100644
+--- a/app/src/main/java/app/gamelearner/MainActivity.kt
++++ b/app/src/main/java/app/gamelearner/MainActivity.kt
+@@ -34,6 +34,7 @@ import app.gamelearner.ai.ModelCatalog
+ import app.gamelearner.ai.ModelDownloadService
+ import app.gamelearner.game.GameProfile
+ import app.gamelearner.game.GameProfiles
++import app.gamelearner.game.GameLibrary
+ import java.io.File
+ import java.util.concurrent.Executors
+ 
+@@ -59,7 +60,9 @@ class MainActivity : Activity() {
+     private var lastMemoryGame = ""
+     private var memoryCount = "0 saved states"
+     private var exportGame = ""
+-    private val profiles get() = GameProfiles.all
++    private lateinit var library: GameLibrary
++    private var profiles: List<GameProfile> = GameProfiles.all
++    private var changingProfiles=false
+     private val backgroundColor = Color.rgb(11, 17, 28)
+     private val accent = Color.rgb(118, 232, 212)
+     private val muted = Color.rgb(156, 177, 198)
+@@ -70,6 +73,8 @@ class MainActivity : Activity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         settings = Settings(this)
++        library = GameLibrary(this)
++        profiles = library.profiles()
+         if (!installed(settings.gamePackage)) {
+             profiles.firstOrNull { installed(it.packageName) }?.let { settings.gamePackage = it.packageName }
+         }
+@@ -133,7 +138,7 @@ class MainActivity : Activity() {
+     }
+ 
+     private fun buildInterface() {
+-        content.addView(text("GAMELEARNER  /  ADAPTIVE LAB 0.6", 12f, accent, true))
++        content.addView(text("GAMELEARNER  /  UNIVERSAL 0.7", 12f, accent, true))
+         content.addView(text("Your game.\nA smarter player.", 36f, Color.WHITE, true).apply {
+             setPadding(0, dp(15), 0, dp(10))
+         })
+@@ -150,7 +155,7 @@ class MainActivity : Activity() {
+         live.addView(button("Start selected game",true){begin(true)})
+         live.addView(button("Stop active session"){PlayerService.instance?.stopPlaying()})
+         live.addView(button("Copy diagnostics"){
+-            val report="GameLearner 0.6\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
++            val report="GameLearner 0.7\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
+                 "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
+                 "Controls: ${PlayerService.instance!=null}\nStatus: ${PlayerService.status}\n"+
+                 SessionMonitor.snapshot.summary()+"\nMemory: "+memoryCount
+@@ -171,6 +176,9 @@ class MainActivity : Activity() {
+         spinner.adapter = adapter
+         spinner.setSelection(profiles.indexOfFirst { it.packageName == settings.gamePackage }.coerceAtLeast(0))
+         game.addView(spinner)
++        game.addView(button("Add installed game",true){addGame()})
++        game.addView(button("Edit / remove custom game"){editGame()})
++        game.addView(text("Add a third-party game you choose. Unknown games use the adaptive engine; only enrolled games are controlled.",12f,muted))
+         game.addView(text("Goal", 12f, accent, true).apply { setPadding(0, dp(10), 0, 0) })
+         goalInput = EditText(this).apply {
+             setText(settings.goal); textSize = 15f; setTextColor(Color.WHITE)
+@@ -181,6 +189,7 @@ class MainActivity : Activity() {
+         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+             override fun onNothingSelected(parent: AdapterView<*>?) {}
+             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
++                if(changingProfiles || position !in profiles.indices)return
+                 val next = profiles[position].packageName
+                 if (next != settings.gamePackage) {
+                     saveGoal(); settings.gamePackage = next; goalInput.setText(settings.goal)
+@@ -319,7 +328,7 @@ class MainActivity : Activity() {
+                 }
+             }.setNegativeButton("Cancel", null).show()
+         })
+-        val about = section("About Adaptive Lab 0.6", "Local experimental gameplay with persistent outcome-based learning.")
++        val about = section("About Universal 0.7", "Local experimental gameplay with persistent outcome-based learning.")
+         about.addView(text(
+             "• Watches the selected game and proposes taps, holds, swipes, or waits.\n" +
+             "• Saves automatic outcomes, demonstrations, and corrections per game.\n" +
+@@ -338,6 +347,46 @@ class MainActivity : Activity() {
+         refresh()
+     }
+ 
++    private fun selectProfile(pkg:String){
++        saveGoal()
++        changingProfiles=true
++        try{
++            profiles=library.profiles()
++            settings.gamePackage=pkg.takeIf{wanted->profiles.any{it.packageName==wanted}}?:profiles.first().packageName
++            spinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,profiles.map{it.title+if(installed(it.packageName)) "  • installed" else "  • not installed"})
++            spinner.setSelection(profiles.indexOfFirst{it.packageName==settings.gamePackage}.coerceAtLeast(0))
++            goalInput.setText(settings.goal);lastMemoryGame="";nextMemoryRefresh=0L
++        }finally{changingProfiles=false}
++        refresh()
++    }
++    private fun addGame(){
++        val items=library.installed().filter{app->profiles.none{it.packageName==app.pkg}}
++        if(items.isEmpty()){toast("No additional launchable third-party apps found.");return}
++        AlertDialog.Builder(this).setTitle("Select an installed game")
++            .setItems(items.map{it.title+"\n"+it.pkg+if(it.categorized)"  • game" else "  • verify game"}.toTypedArray()){_,i->configureGame(items[i],null)}
++            .setNegativeButton("Cancel",null).show()
++    }
++    private fun editGame(){
++        val p=selected()
++        if(!p.custom){toast("Built-in specialist profiles are protected; edit their goal instead.");return}
++        val item=library.installed().firstOrNull{it.pkg==p.packageName}
++        AlertDialog.Builder(this).setTitle(p.title).setMessage("Removing a profile does not delete its saved learning memory.")
++            .setPositiveButton("Edit profile"){_,_->if(item!=null)configureGame(item,p) else toast("Game is not installed.")}
++            .setNeutralButton("Remove"){_,_->PlayerService.instance?.stopPlaying();library.remove(p.packageName);selectProfile(profiles.first().packageName)}
++            .setNegativeButton("Cancel",null).show()
++    }
++    private fun configureGame(item:GameLibrary.Installed,existing:GameProfile?){
++        val body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(10),dp(20),dp(10))}
++        body.addView(text("Confirm this is a game you want GameLearner to control.\n"+item.pkg,13f,muted))
++        val dynamic=toggle("Real-time / moving game",existing?.dynamic?:false){}
++        body.addView(dynamic)
++        val notes=EditText(this).apply{hint="Optional rules, controls or strategy notes";setText(existing?.guidance?.substringAfter("Game notes: ","")?:"");minLines=2;maxLines=5}
++        body.addView(notes)
++        AlertDialog.Builder(this).setTitle(item.title).setView(body).setPositiveButton("Enroll game"){_,_->
++            runCatching{library.enroll(item,dynamic.isChecked,notes.text.toString())}.onSuccess{p->PlayerService.instance?.stopPlaying();selectProfile(p.packageName)}.onFailure{toast(it.message?:"Could not enroll game")}
++        }.setNegativeButton("Cancel",null).show()
++    }
++
+     private fun saveGoal() {
+         if (::goalInput.isInitialized && ::settings.isInitialized) settings.goal = goalInput.text.toString()
+     }
+diff --git a/app/src/main/java/app/gamelearner/Settings.kt b/app/src/main/java/app/gamelearner/Settings.kt
+index 82de1d5..3ca6c39 100644
+--- a/app/src/main/java/app/gamelearner/Settings.kt
++++ b/app/src/main/java/app/gamelearner/Settings.kt
+@@ -5,13 +5,14 @@ import app.gamelearner.game.GameProfiles
+ import java.io.File
+ 
+ class Settings(context: Context) {
++    private val library = app.gamelearner.game.GameLibrary(context.applicationContext)
+     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+     var gamePackage: String
+         get() = prefs.getString("game", GameProfiles.all.first().packageName)!!
+         set(value) { prefs.edit().putString("game", value).apply() }
+     var goal: String
+         get() {
+-            val default = GameProfiles.forPackage(gamePackage)?.defaultGoal ?: "Tap the green target."
++            val default = library.profile(gamePackage)?.defaultGoal ?: GameProfiles.all.first().defaultGoal
+             val saved = prefs.getString("goal:" + gamePackage, default) ?: default
+             return if (gamePackage == "io.supercent.weaponrpg" && saved == "Progress the current visible objective and earn XP through regular gameplay.") default else saved
+         }
+diff --git a/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt b/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
+new file mode 100644
+index 0000000..70aba0d
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
+@@ -0,0 +1,28 @@
++package app.gamelearner.agent
++
++import kotlin.math.abs
++
++internal object DecisionGuard {
++    private val payment=Regex("\\b(confirm purchase|payment method|credit card|enter password|sign in|grant permission|allow access|subscribe|subscription|buy now)\\b")
++    fun blocked(lines:List<String>):Boolean = lines.any{payment.containsMatchIn(FreeMenuPolicy.normalize(it))}
++    fun riskyTarget(words:List<ScreenWord>,action:GameAction):Boolean {
++        if(action.points.isEmpty())return false
++        val path=action.points
++        val points=if(path.size==1)path else path.zipWithNext().flatMap{(a,b)->(0..16).map{i->
++            val t=i/16f;TouchPoint(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)}}
++        return words.any{w-> FreeMenuPolicy.risky(w.text) && points.any{p->
++            abs(w.x-p.x*100)<=12 && abs(w.y-p.y*100)<=maxOf(5,w.h+1)}}
++    }
++}
++
++/** Suppress the same non-productive action for a short time, not forever. */
++internal class RepeatGuard(private val limit:Int=3){
++    private var key="";private var count=0;private var action:GameAction?=null
++    fun reset(){key="";count=0;action=null}
++    fun record(scene:String,move:GameAction){
++        val old=action
++        if(old!=null && AdaptivePolicy.sameAction(old,move) && VisualKey.distance(key,scene)<.006)count++
++        else {key=scene;count=1;action=move}
++    }
++    fun blocked(scene:String,move:GameAction):Boolean = count>=limit && action?.let{AdaptivePolicy.sameAction(it,move)}==true && VisualKey.distance(key,scene)<.006
++}
+diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+index 2448978..8d6a670 100644
+--- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
++++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+@@ -21,6 +21,7 @@ class PlayController(private val service: PlayerService) {
+     private val memory = ExperienceStore(service)
+     private val screenReader = ScreenReader()
+     private val yarnScanner = YarnScanner()
++    private val repeatGuard = RepeatGuard()
+     private val yarnEpisode = java.util.ArrayDeque<Long>()
+     private val settings = Settings(service)
+     private val epoch = AtomicLong(0)
+@@ -50,7 +51,7 @@ class PlayController(private val service: PlayerService) {
+         lastRecordId = null; lastDescription = ""; transition = null
+         steps = 0; recalledSteps = 0; recoveryCount = 0
+         SessionMonitor.reset(selected.title)
+-        worker.execute { yarnScanner.clear(); yarnEpisode.clear() }
++        worker.execute { yarnScanner.clear(); yarnEpisode.clear(); repeatGuard.reset() }
+     }
+ 
+     fun start() {
+@@ -205,7 +206,7 @@ class PlayController(private val service: PlayerService) {
+                 val signature = ScreenFeatures.fromBitmap(frame.bitmap)
+                 val key = ScreenFeatures.visualKey(frame.bitmap)
+                 val changed = previous != null && VisualKey.distance(previous.key, key) > .003
+-                val dynamic = game.id == "xp_hero"
++                val dynamic = game.dynamic
+                 // A no-op is useful negative evidence for puzzles, but not for dynamic combat.
+                 if (previous != null && !changed && !dynamic && game.packageName != "com.combo.yarnflow") {
+                     resolve("no_change")
+@@ -226,6 +227,9 @@ class PlayController(private val service: PlayerService) {
+                     action = practiceMove(frame) ?: GameAction("wait", durationMs = 600, reason = "Green target not visible")
+                     source = "practice"
+                     if (previous != null && changed) resolve("progress")
++                } else if (DecisionGuard.blocked(words.map{it.text}) || menuPhase=="blocked") {
++                    action=GameAction("pause",confidence=1.0,reason="Payment, account, ad or restricted screen. Dismiss it manually.")
++                    source="guard"
+                 } else if (yarnGame) {
+                     val scope = memoryGoal(game, requestedGoal)
+                     // OCR handles obvious transitions first; model is needed only for a puzzle or ambiguous screen.
+@@ -339,12 +343,16 @@ class PlayController(private val service: PlayerService) {
+                 if (!isCurrent(token)) return@execute
+                 if(previous!=null && !resolved && (!yarnGame || age>=15000L ||
+                     action.kind in setOf("tap","hold","swipe")))resolve("unknown")
+-                val rejected = action.kind in setOf("tap","hold","swipe") && AdaptivePolicy.rejected(action, memories, key)
++                val sensitive = game.id!="practice" && DecisionGuard.riskyTarget(words,action)
++                val repeated = !dynamic && repeatGuard.blocked(key,action)
++                val rejected = action.kind in setOf("tap","hold","swipe") && (AdaptivePolicy.rejected(action, memories, key) || repeated)
+                 handedOff = true
+                 main.post {
+                     if (!isCurrent(token)) { frame.bitmap.recycle(); return@post }
+                     if(resolved && transition==previous)transition=null
+-                    if (rejected) {
++                    if(sensitive){
++                        frame.bitmap.recycle();pause("A suggested touch overlaps a purchase, ad or currency label. Review the game manually.")
++                    } else if (rejected) {
+                         frame.bitmap.recycle()
+                         lastDescription = "Rejected remembered move: ${action.reason}. Choose a different visible action."
+                         retry(token, "Avoiding a previously failed move")
+@@ -401,7 +409,7 @@ class PlayController(private val service: PlayerService) {
+         }
+         if (action.kind == "wait") {
+             frame.bitmap.recycle()
+-            if (source == "yarn" && sessionLimit == Long.MAX_VALUE) {
++            if (sessionLimit == Long.MAX_VALUE && (source == "yarn" || source == "model")) {
+                 // A moving conveyor or a temporary unknown screen must not consume the error budget.
+                 service.setStatus(action.reason)
+                 main.postDelayed({ if (isCurrent(token)) observe(token) }, action.durationMs.coerceAtLeast(1000))
+@@ -436,7 +444,7 @@ class PlayController(private val service: PlayerService) {
+                     try {
+                         if (!isCurrent(token)) { current.bitmap.recycle(); return@execute }
+                         val stable = current.windowId == frame.windowId && current.rotation == frame.rotation && current.bounds == frame.bounds &&
+-                            SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.id == "xp_hero")
++                            SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.dynamic)
+                         val currentSignature = ScreenFeatures.fromBitmap(current.bitmap)
+                         val currentKey = ScreenFeatures.visualKey(current.bitmap)
+                         main.post {
+@@ -475,12 +483,13 @@ class PlayController(private val service: PlayerService) {
+             worker.execute {
+                 try {
+                     yarnScanner.clear()
++                    repeatGuard.record(key,action)
+                     val id = memory.record(game.packageName, memoryGoal(game, actionGoal), signature, action, source, key)
+                     main.post {
+                         if (!isCurrent(token)) return@post
+                         lastRecordId = id
+                         transition = Transition(id, key, source, action, SystemClock.elapsedRealtime())
+-                        main.postDelayed({ if (isCurrent(token)) observe(token) }, RecoveryPace.afterMove(settings.pace,source,game.id=="xp_hero"))
++                        main.postDelayed({ if (isCurrent(token)) observe(token) }, RecoveryPace.afterMove(settings.pace,source,game.dynamic))
+                     }
+                 } catch (error: Throwable) {
+                     main.post { if (isCurrent(token)) pause("Memory write failed: ${explain(error)}") }
+@@ -512,7 +521,7 @@ class PlayController(private val service: PlayerService) {
+                                 fresh.fold(onSuccess = { current ->
+                                     worker.execute {
+                                         val stable = current.windowId == frame.windowId && current.rotation == frame.rotation && current.bounds == frame.bounds &&
+-                                            SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.id == "xp_hero")
++                                            SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.dynamic)
+                                         frame.bitmap.recycle()
+                                         main.post {
+                                             if (epoch.get() != teachingToken) { current.bitmap.recycle(); return@post }
+diff --git a/app/src/main/java/app/gamelearner/game/GameIdentity.kt b/app/src/main/java/app/gamelearner/game/GameIdentity.kt
+new file mode 100644
+index 0000000..99fc7eb
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/game/GameIdentity.kt
+@@ -0,0 +1,8 @@
++package app.gamelearner.game
++
++internal object GameIdentity {
++    private val packagePattern=Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
++    private val blocked=setOf("com.android.vending","com.google.android.gms","com.sec.android.app.samsungapps","app.gamelearner")
++    fun valid(pkg:String)=pkg.length in 3..255 && packagePattern.matches(pkg) && pkg !in blocked &&
++        !pkg.startsWith("com.android.") && !pkg.startsWith("com.google.android.packageinstaller")
++}
+diff --git a/app/src/main/java/app/gamelearner/game/GameLibrary.kt b/app/src/main/java/app/gamelearner/game/GameLibrary.kt
+new file mode 100644
+index 0000000..617ebb4
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/game/GameLibrary.kt
+@@ -0,0 +1,53 @@
++package app.gamelearner.game
++
++import android.content.Context
++import android.content.Intent
++import android.content.pm.ApplicationInfo
++import org.json.JSONArray
++import org.json.JSONObject
++
++/** Explicit enrollment only; never starts another app based on a screenshot or model request. */
++internal class GameLibrary(private val context: Context) {
++    data class Installed(val pkg:String,val title:String,val categorized:Boolean)
++    private val prefs=context.getSharedPreferences("game_library_v7",Context.MODE_PRIVATE)
++    private val pm=context.packageManager
++    fun installed():List<Installed> = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
++        .mapNotNull { entry ->
++            val info=entry.activityInfo.applicationInfo
++            val pkg=info.packageName
++            if(pkg==context.packageName || info.flags and ApplicationInfo.FLAG_SYSTEM!=0 ||
++                !GameIdentity.valid(pkg)) null
++            else Installed(pkg,entry.loadLabel(pm).toString().take(100),info.category==ApplicationInfo.CATEGORY_GAME)
++        }.distinctBy{it.pkg}.sortedWith(compareByDescending<Installed>{it.categorized}.thenBy{it.title.lowercase()})
++    fun profiles():List<GameProfile> = GameProfiles.all + custom()
++    fun profile(pkg:String):GameProfile? = GameProfiles.forPackage(pkg) ?: custom().firstOrNull{it.packageName==pkg}
++    private fun custom():List<GameProfile> {
++        val rows=runCatching{JSONArray(prefs.getString("profiles","[]"))}.getOrElse{JSONArray()}
++        return (0 until minOf(rows.length(),100)).mapNotNull{i->runCatching{
++            val row=rows.getJSONObject(i);val pkg=row.getString("pkg")
++            require(GameIdentity.valid(pkg) && pkg!=context.packageName && GameProfiles.forPackage(pkg)==null)
++            make(pkg,row.getString("title"),row.optBoolean("dynamic"),row.optString("guidance"))
++        }.getOrNull()}.distinctBy{it.packageName}
++    }
++    fun enroll(app:Installed,dynamic:Boolean,guidance:String):GameProfile {
++        require(installed().any{it.pkg==app.pkg}){"Select an installed third-party game."}
++        require(GameProfiles.forPackage(app.pkg)==null){"A specialist profile already exists."}
++        val p=make(app.pkg,app.title,dynamic,guidance)
++        val next=custom().filter{it.packageName!=app.pkg}+p
++        require(next.size<=100){"Game library is full."}
++        save(next);return p
++    }
++    fun remove(pkg:String){save(custom().filter{it.packageName!=pkg})}
++    private fun save(rows:List<GameProfile>){
++        val a=JSONArray()
++        rows.forEach{p->a.put(JSONObject().put("pkg",p.packageName).put("title",p.title)
++            .put("dynamic",p.dynamic).put("guidance",p.guidance.substringAfter("Game notes: ","")))}
++        prefs.edit().putString("profiles",a.toString()).apply()
++    }
++    private fun make(pkg:String,title:String,dynamic:Boolean,notes:String)=GameProfile(
++        "custom:$pkg",title.take(100),pkg,
++        "Play continuously, advance visible objectives, and use free retry or next-level controls.",
++        "Observe actual visible game rules and controls. Never infer hidden targets or automate other apps. " +
++            (if(dynamic)"Use short movement actions and prioritize survival. " else "Plan one reversible action at a time and wait for the result. ")+
++            "Do not purchase, spend premium currency, accept permissions or open ads. Game notes: "+notes.take(450),dynamic,true)
++}
+diff --git a/app/src/main/java/app/gamelearner/game/GameProfiles.kt b/app/src/main/java/app/gamelearner/game/GameProfiles.kt
+index 65d8b30..6869f34 100644
+--- a/app/src/main/java/app/gamelearner/game/GameProfiles.kt
++++ b/app/src/main/java/app/gamelearner/game/GameProfiles.kt
+@@ -11,6 +11,8 @@ data class GameProfile(
+     val packageName: String,
+     val defaultGoal: String,
+     val guidance: String,
++    val dynamic: Boolean = id == "xp_hero",
++    val custom: Boolean = false,
+ )
+ 
+ object GameProfiles {
