@@ -6,9 +6,15 @@ v=Path("patches/v06")
 def edit(path, pairs):
     s=path.read_text()
     for old,new in pairs:
-        if s.count(old)!=1:
+        # When an anchor begins with indentation, match the full indentation
+        # rather than accidentally matching the same code in a deeper block.
+        anchored="\n"+old
+        if old.startswith(" ") and s.count(anchored)==1:
+            s=s.replace(anchored,"\n"+new,1)
+        elif s.count(old)==1:
+            s=s.replace(old,new,1)
+        else:
             raise RuntimeError(f"{path}: expected exactly one anchor {old[:150]!r}, found {s.count(old)}")
-        s=s.replace(old,new,1)
     path.write_text(s)
 
 for name in ("PuzzleIntelligence.kt","YarnFastScanner.kt","SessionMonitor.kt"):
@@ -171,9 +177,10 @@ edit(controller,[
      '''                var resolved=false
                 fun resolve(outcome:String){
                     if(previous!=null && !resolved && isCurrent(token)){
-                        memory.markOutcome(previous.id,outcome,learningEnabled)
+                        memory.markOutcome(previous.id,outcome,learningEnabled && game.id!="practice")
                         SessionMonitor.outcome(outcome)
                         resolved=true
+                        main.post { if(isCurrent(token) && transition==previous)transition=null }
                     }
                 }
                 val signature = ScreenFeatures.fromBitmap(frame.bitmap)'''),
