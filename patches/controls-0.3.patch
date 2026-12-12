@@ -1,0 +1,370 @@
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -14,2 +14,2 @@
+-        versionCode = 2
+-        versionName = "0.2.0-preview"
++        versionCode = 3
++        versionName = "0.3.0-preview"
+--- a/app/src/main/java/app/gamelearner/MainActivity.kt
++++ b/app/src/main/java/app/gamelearner/MainActivity.kt
+@@ -132 +132 @@
+-        content.addView(text("GAMELEARNER  /  PREVIEW 0.1", 12f, accent, true))
++        content.addView(text("GAMELEARNER  /  PREVIEW 0.3", 12f, accent, true))
+@@ -257,0 +258 @@
++        play.addView(text("If game recognition is uncertain, the panel shows the detected and expected package. The session waits without touching other apps. Use the practice panel's Tap test to test input without AI or capture.", 12f, muted))
+@@ -265 +266 @@
+-        learning.addView(button("Test touch control (no AI required)") {
++        learning.addView(button("Test capture & touch (no AI required)") {
+@@ -290 +291 @@
+-        val about = section("About adaptive preview 0.2", "Local experimental gameplay with persistent outcome-based learning.")
++        val about = section("About adaptive preview 0.3", "Local experimental gameplay with persistent outcome-based learning.")
+--- a/app/src/main/java/app/gamelearner/access/GameFrame.kt
++++ b/app/src/main/java/app/gamelearner/access/GameFrame.kt
+@@ -13,0 +14 @@
++    val windowId: Int,
+--- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
++++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+@@ -14,0 +15 @@
++import android.graphics.Region
+@@ -36 +36,0 @@
+-import app.gamelearner.agent.SceneGuard
+@@ -41,0 +42 @@
++import kotlin.math.roundToInt
+@@ -57,0 +59,4 @@
++    private val windowIdentity = WindowIdentity()
++    private var preferDisplayCapture = false
++    var foregroundDetail = "Waiting for the selected game."
++        private set
+@@ -68,0 +74,9 @@
++        if (event != null) {
++            if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
++                event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) {
++                windowIdentity.forget(event.windowId)
++            }
++            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
++                windowIdentity.record(event.windowId, event.packageName?.toString())
++            }
++        }
+@@ -94,0 +109,2 @@
++        hideControls()
++        preferDisplayCapture = false
+@@ -141,0 +158,4 @@
++        fun reject(reason: String): AccessibilityWindowInfo? {
++            foregroundDetail = reason
++            return null
++        }
+@@ -144,10 +164,27 @@
+-        if (keyguard.isKeyguardLocked || !power.isInteractive) return null
+-        // A tap on our non-focusable overlay may change isActive without changing the foreground app.
+-        // Inspect the foremost application window, never a background matching package.
+-        val ordered = windows.sortedByDescending { it.layer }
+-        val game = ordered.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION } ?: return null
+-        if (game.root?.packageName?.toString() != targetPackage) return null
+-        // Do not send a gesture through a focused/active system dialog or input method.
+-        if (ordered.any { it.layer > game.layer &&
+-                it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+-                (it.isFocused || it.isActive) }) return null
++        if (keyguard.isKeyguardLocked || !power.isInteractive) return reject("Phone locked or screen off.")
++        val ordered = runCatching { windows.sortedByDescending { it.layer } }.getOrDefault(emptyList())
++        val game = ordered.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
++            ?: return reject("Android reports no application window. Check Accessibility.")
++        val directPackage = runCatching {
++            val node = if (Build.VERSION.SDK_INT >= 33) game.getRoot(0) else game.root
++            node?.packageName?.toString()
++        }.getOrNull()
++        val active = if (directPackage.isNullOrBlank()) runCatching { rootInActiveWindow }.getOrNull() else null
++        val actual = windowIdentity.resolve(game.id, directPackage, active?.windowId, active?.packageName?.toString())
++        if (actual == null) return reject("Window ${game.id} has no package identity. Reopen the game.")
++        if (actual != targetPackage) return reject("In front: $actual; expected: $targetPackage")
++        val bounds = Rect().also { game.getBoundsInScreen(it) }
++        if (bounds.width() < 2 || bounds.height() < 2) return reject("Selected game has no visible bounds.")
++        // A narrow active navigation/status bar is not a foreground app switch. A focused
++        // or substantially overlapping system/IME window still blocks all game actions.
++        if (ordered.any { other ->
++                if (other.layer <= game.layer || other.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
++                    (!other.isFocused && !other.isActive)) false
++                else {
++                    val overlap = Rect().also { other.getBoundsInScreen(it) }
++                    overlap.intersect(bounds) && (other.isFocused ||
++                        other.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
++                        overlap.width().toLong() * overlap.height() > bounds.width().toLong() * bounds.height() / 8)
++                }
++            }) return reject("A system window covers the game. Close dialogs or the keyboard.")
++        foregroundDetail = "Detected $actual (window ${game.id})."
+@@ -168 +205,9 @@
+-            overlay?.visibility = View.VISIBLE
++            val panel = overlay
++            if (panel != null) {
++                val params = panel.layoutParams as? WindowManager.LayoutParams
++                if (params != null && params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) {
++                    params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
++                    runCatching { windowsManager.updateViewLayout(panel, params) }
++                }
++                panel.visibility = View.VISIBLE
++            }
+@@ -176 +221,4 @@
+-            if (!delivered) { delivered = true; callback(result) }
++            if (delivered) { result.getOrNull()?.bitmap?.recycle(); return }
++            delivered = true
++            restoreControlsAfterCapture(token)
++            callback(result)
+@@ -186 +234 @@
+-                deliver(Result.failure(IllegalStateException("The selected game must be visible and unlocked.")))
++                deliver(Result.failure(IllegalStateException(foregroundDetail)))
+@@ -198,3 +246,4 @@
+-            val windowCapture = Build.VERSION.SDK_INT >= 34
+-            if (windowCapture && !displayBounds().contains(bounds)) {
+-                deliver(Result.failure(IllegalStateException("Move the whole game window onto the phone screen.")))
++            val display = displayBounds()
++            val visibleBounds = Rect(bounds)
++            if (!visibleBounds.intersect(display) || visibleBounds.width() < 2 || visibleBounds.height() < 2) {
++                deliver(Result.failure(IllegalStateException("The selected game is outside the visible display.")))
+@@ -202,0 +252 @@
++            val windowCapture = Build.VERSION.SDK_INT >= 34 && !preferDisplayCapture && display.contains(bounds)
+@@ -205 +255 @@
+-                    restoreControlsAfterCapture(token)
++                    if (delivered) { result.hardwareBuffer.close(); return }
+@@ -226 +276 @@
+-                        val frameBounds = Rect(bounds)
++                        val frameBounds = Rect(visibleBounds)
+@@ -228,7 +278,8 @@
+-                            val clipped = Rect(bounds)
+-                            require(clipped.intersect(0, 0, pixels.width, pixels.height)) {
+-                                "The game window is outside the captured display."
+-                            }
+-                            require(clipped.width() > 1 && clipped.height() > 1)
+-                            frameBounds.set(clipped)
+-                            Bitmap.createBitmap(pixels, clipped.left, clipped.top, clipped.width(), clipped.height()).also {
++                            val sx = pixels.width.toDouble() / display.width()
++                            val sy = pixels.height.toDouble() / display.height()
++                            check(abs(sx / sy - 1.0) < .025) { "Display screenshot geometry changed." }
++                            val left = ((frameBounds.left - display.left) * sx).roundToInt().coerceIn(0, pixels.width - 1)
++                            val top = ((frameBounds.top - display.top) * sy).roundToInt().coerceIn(0, pixels.height - 1)
++                            val right = ((frameBounds.right - display.left) * sx).roundToInt().coerceIn(left + 1, pixels.width)
++                            val bottom = ((frameBounds.bottom - display.top) * sy).roundToInt().coerceIn(top + 1, pixels.height)
++                            Bitmap.createBitmap(pixels, left, top, right - left, bottom - top).also {
+@@ -241,2 +292,14 @@
+-                        check(abs(capturedAspect / controlAspect - 1.0) < .015) {
+-                            "The captured image does not match the game window bounds."
++                        if (abs(capturedAspect / controlAspect - 1.0) >= .025) {
++                            if (windowCapture) preferDisplayCapture = true
++                            error("Screenshot geometry mismatch. Retrying with display capture if available.")
++                        }
++                        // Uniform/black captures are not actionable, including protected content.
++                        val first = crop.getPixel(crop.width / 2, crop.height / 2) and 0xffffff
++                        var varied = false
++                        for (y in 1..9) for (x in 1..9) {
++                            val pixel = crop.getPixel(x * (crop.width - 1) / 10, y * (crop.height - 1) / 10) and 0xffffff
++                            if (pixel != first) varied = true
++                        }
++                        if (!varied) {
++                            if (windowCapture) preferDisplayCapture = true
++                            error("Blank game screenshot. Waiting for visible game content.")
+@@ -251 +314 @@
+-                        deliver(Result.success(GameFrame(small, frameBounds, captureStarted, rotation, targetPackage)))
++                        deliver(Result.success(GameFrame(small, frameBounds, captureStarted, rotation, targetPackage, expectedWindowId)))
+@@ -260 +323,3 @@
+-                    restoreControlsAfterCapture(token)
++                    if (delivered) return
++                    if (windowCapture && errorCode != ERROR_TAKE_SCREENSHOT_SECURE_WINDOW &&
++                        errorCode != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) preferDisplayCapture = true
+@@ -263 +328 @@
+-                        else "Android screenshot error " + errorCode + ". Reopen the game and try again."
++                        else "Android screenshot error $errorCode; ${if (preferDisplayCapture) "display capture" else "window capture"} next."
+@@ -266,0 +332,3 @@
++            handler.postDelayed({
++                if (!delivered) deliver(Result.failure(IllegalStateException("Android screenshot timed out.")))
++            }, 6000L)
+@@ -268 +336 @@
+-                if (Build.VERSION.SDK_INT >= 34) {
++                if (Build.VERSION.SDK_INT >= 34 && windowCapture) {
+@@ -274 +342,2 @@
+-                            if (activeSession && token == sessionEpoch.get()) {
++                            if (activeSession && token == sessionEpoch.get() &&
++                                currentWindow(targetPackage)?.id == expectedWindowId) {
+@@ -286,0 +356 @@
++                if (windowCapture && error !is SecurityException) preferDisplayCapture = true
+@@ -307,2 +377,2 @@
+-        if (window == null || frame.packageName != targetPackage) {
+-            callback(false, "The selected game is no longer in front.")
++        if (window == null || frame.packageName != targetPackage || window.id != frame.windowId) {
++            callback(false, "Gesture blocked: $foregroundDetail")
+@@ -312,7 +382,2 @@
+-        if (Build.VERSION.SDK_INT < 34) {
+-            if (!currentBounds.intersect(visibleDisplay)) {
+-                callback(false, "The game is outside the visible display.")
+-                return
+-            }
+-        } else if (!visibleDisplay.contains(currentBounds)) {
+-            callback(false, "Move the whole game window onto the phone screen.")
++        if (!currentBounds.intersect(visibleDisplay)) {
++            callback(false, "The game is outside the visible display.")
+@@ -347,18 +412,3 @@
+-        var hideForGesture = false
+-        if (controls != null && controls.visibility == View.VISIBLE) {
+-            val location = IntArray(2)
+-            controls.getLocationOnScreen(location)
+-            val margin = dp(2).toFloat()
+-            val left = location[0] - margin
+-            val top = location[1] - margin
+-            val right = location[0] + controls.width + margin
+-            val bottom = location[1] + controls.height + margin
+-            val segments = if (projected.size == 1) listOf(projected.single() to projected.single())
+-                else projected.zipWithNext()
+-            if (segments.any { (from, to) ->
+-                    SceneGuard.segmentIntersectsRect(from.first, from.second, to.first, to.second, left, top, right, bottom)
+-                }) {
+-                // Temporarily remove our own panel from the touch path instead of rejecting the move.
+-                hideForGesture = true
+-            }
+-        }
++        // Make our own overlay non-touchable during every injected gesture. It must not
++        // take focus or intercept a tap even if Samsung changes the overlay touch region.
++        val hideForGesture = controls != null
+@@ -371,0 +422 @@
++            .setDisplayId(Display.DEFAULT_DISPLAY)
+@@ -388 +439 @@
+-            val nowBounds = Rect().also { now?.getBoundsInScreen(it) }
++            val nowBounds = Rect().also { now?.getBoundsInScreen(it); it.intersect(displayBounds()) }
+@@ -390 +441 @@
+-                now?.id != expectedId || nowBounds != frame.bounds ||
++                now == null || now.id != expectedId || nowBounds != frame.bounds ||
+@@ -395,0 +447,13 @@
++            // Never send touches into the navigation bar or another window covering the target.
++            val region = Region()
++            now.getRegionInScreen(region)
++            val segments = if (projected.size == 1) listOf(projected.single() to projected.single()) else projected.zipWithNext()
++            val inside = segments.all { (a, b) ->
++                val samples = max(1, (max(abs(a.first - b.first), abs(a.second - b.second)) / 8).roundToInt())
++                (0..samples).all { n ->
++                    val t = n.toFloat() / samples
++                    region.contains((a.first + (b.first - a.first) * t).roundToInt(),
++                        (a.second + (b.second - a.second) * t).roundToInt())
++                }
++            }
++            if (!inside) { finish(false, "Gesture target is outside the game's touchable region."); return }
+@@ -408,3 +472,10 @@
+-            controls?.visibility = View.INVISIBLE
+-            // Let WindowManager commit the overlay's new touch region before injecting input.
+-            handler.postDelayed({ send() }, 90)
++            controls?.let { panel ->
++                val params = panel.layoutParams as? WindowManager.LayoutParams
++                if (params != null) {
++                    params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
++                    runCatching { windowsManager.updateViewLayout(panel, params) }
++                }
++                panel.visibility = View.INVISIBLE
++            }
++            // Allow WindowManager to commit the panel's touch-region update.
++            handler.postDelayed({ send() }, 150)
+@@ -456,0 +528,4 @@
++        if (profile?.id == "practice") {
++            column.addView(miniButton("Tap test (no screenshot or AI)") { testPracticeTap() },
++                LinearLayout.LayoutParams(-1, dp(40)))
++        }
+@@ -482,0 +558,16 @@
++    private fun testPracticeTap() {
++        if (profile?.id != "practice" || !activeSession) return
++        controller.pause("Testing touch injection without the model or screenshot.")
++        val window = currentWindow(packageName)
++        if (window == null) { setStatus(foregroundDetail); return }
++        val bounds = Rect().also { window.getBoundsInScreen(it) }
++        if (!bounds.intersect(displayBounds())) { setStatus("Practice window is off screen."); return }
++        val frame = GameFrame(Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888), bounds,
++            SystemClock.elapsedRealtime(), windowsManager.defaultDisplay.rotation, packageName, window.id)
++        val action = GameAction("tap", listOf(TouchPoint(.5f, .66f)), 120, 1.0, "Practice touch test")
++        performGameAction(packageName, frame, action) { ok, message ->
++            frame.bitmap.recycle()
++            setStatus(if (ok) "Android delivered the tap. Practice Score or Misses should increase." else "Touch test failed: $message")
++        }
++    }
++
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/access/WindowIdentity.kt
+@@ -0,0 +1,19 @@
++package app.gamelearner.access
++
++/** Cache only exact window IDs; never infer ownership from a previous foreground package. */
++internal class WindowIdentity {
++    private val observed = LinkedHashMap<Int, String>()
++    fun record(id: Int, pkg: String?) {
++        if (id < 0 || pkg.isNullOrBlank()) return
++        observed.remove(id)
++        observed[id] = pkg
++        while (observed.size > 64) observed.remove(observed.keys.first())
++    }
++    fun forget(id: Int) { observed.remove(id) }
++    fun resolve(id: Int, direct: String?, activeId: Int?, activePackage: String?): String? {
++        val current = direct?.takeIf { it.isNotBlank() }
++            ?: activePackage?.takeIf { activeId == id && it.isNotBlank() }
++        if (current != null) { record(id, current); return current }
++        return observed[id]
++    }
++}
+--- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
++++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+@@ -54,4 +53,0 @@
+-        if (!service.isTargetForeground(game.packageName)) {
+-            service.setStatus("Open ${game.title} before pressing Play.")
+-            return
+-        }
+@@ -100 +96,3 @@
+-            pause("Paused because the selected game is no longer in front.")
++            // Transient focus changes do not terminate an armed session. Capture and dispatch
++            // independently recheck the selected package, window, lock state, and geometry.
++            service.setStatus("Waiting: ${service.foregroundDetail}")
+@@ -116,0 +115,6 @@
++        val game = profile
++        if (game != null && !service.isTargetForeground(game.packageName)) {
++            service.setStatus("Waiting: ${service.foregroundDetail}")
++            main.postDelayed({ if (isCurrent(token)) observe(token) }, 900)
++            return
++        }
+@@ -132 +136,3 @@
+-            pause("Paused. Bring the selected game back to the screen."); return
++            service.setStatus("Waiting: ${service.foregroundDetail}")
++            main.postDelayed({ if (isCurrent(token)) observe(token) }, 900)
++            return
+@@ -304 +310 @@
+-                        val stable = current.rotation == frame.rotation && current.bounds == frame.bounds &&
++                        val stable = current.windowId == frame.windowId && current.rotation == frame.rotation && current.bounds == frame.bounds &&
+@@ -377 +383 @@
+-                                        val stable = current.rotation == frame.rotation && current.bounds == frame.bounds &&
++                                        val stable = current.windowId == frame.windowId && current.rotation == frame.rotation && current.bounds == frame.bounds &&
+--- a/app/src/main/java/app/gamelearner/agent/SceneGuard.kt
++++ b/app/src/main/java/app/gamelearner/agent/SceneGuard.kt
+@@ -50,2 +50,2 @@
+-        val sceneMean = if (!tolerant) .020 else if (dynamic) .115 else .050
+-        val sceneChanged = if (!tolerant) .040 else if (dynamic) .55 else .25
++        val sceneMean = if (!tolerant) .020 else if (dynamic) .135 else .065
++        val sceneChanged = if (!tolerant) .040 else if (dynamic) .60 else .30
+@@ -74,2 +74,2 @@
+-            val targetMean = if (!tolerant) .004 else if (dynamic) .025 else .015
+-            val targetChanged = if (!tolerant) .004 else if (dynamic) .15 else .08
++            val targetMean = if (!tolerant) .004 else if (dynamic) .045 else .025
++            val targetChanged = if (!tolerant) .004 else if (dynamic) .24 else .14
+--- /dev/null
++++ b/app/src/test/java/app/gamelearner/access/WindowIdentityTest.kt
+@@ -0,0 +1,22 @@
++package app.gamelearner.access
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class WindowIdentityTest {
++    @Test fun eventIdentityOnlyMatchesSameWindow() {
++        val cache = WindowIdentity()
++        cache.record(12, "game")
++        assertEquals("game", cache.resolve(12, null, 99, "overlay"))
++        assertNull(cache.resolve(13, null, 12, "game"))
++    }
++    @Test fun liveEvidenceWinsAndRemovedIdIsForgotten() {
++        val cache = WindowIdentity()
++        cache.record(12, "game")
++        assertEquals("other", cache.resolve(12, "other", 12, "game"))
++        assertEquals("other", cache.resolve(12, null, null, null))
++        cache.forget(12)
++        assertNull(cache.resolve(12, null, null, null))
++        assertEquals("game", cache.resolve(12, null, 12, "game"))
++    }
++}
