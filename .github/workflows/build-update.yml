@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo '0b7151190778d9e785b2df1cf75664190c4180cf1eeb7b6d04c9e607bac0f81c  patches/v23/vision.patch' | sha256sum --check
+          echo 'b121b7aa896c28632867dd33c12615e34789e028d0aa9d75639bd6a7d8202380  patches/v23/vision.patch' | sha256sum --check
           patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v23/vision.patch
           patch --batch --fuzz=0 -p1 -d GameLearner < patches/v23/vision.patch
           grep -Fq 'versionCode = 23' GameLearner/app/build.gradle.kts

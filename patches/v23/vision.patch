@@ -110,40 +110,41 @@ index 86d2708..485b131 100644
              it.toByteArray()
          } finally { if (input !== bitmap) input.recycle() }
 diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
-index 5b74a88..19fc5f8 100644
+index 5b74a88..76f539f 100644
 --- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
 +++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
-@@ -34,4 +34,9 @@ import app.gamelearner.PracticeActivity
+@@ -34,4 +34,10 @@ import app.gamelearner.PracticeActivity
  import app.gamelearner.Settings
  import app.gamelearner.agent.GameAction
 +import app.gamelearner.agent.ScreenWord
 +import app.gamelearner.agent.VisionPolicy
++import app.gamelearner.agent.PreviewBounds
 +import app.gamelearner.agent.GameContext
 +import app.gamelearner.agent.ContextPolicy
 +import app.gamelearner.agent.DecisionGuard
  import app.gamelearner.agent.PlayController
  import app.gamelearner.agent.TouchPoint
-@@ -53,4 +58,6 @@ class PlayerService : AccessibilityService() {
+@@ -53,4 +59,6 @@ class PlayerService : AccessibilityService() {
      private var decisionDiscard: (() -> Unit)? = null
      private var teaching: View? = null
 +    private var preview: View? = null
 +    private val closePreview = Runnable { hideVision() }
      private var profile: GameProfile? = null
      private var lastCapture = 0L
-@@ -60,4 +67,5 @@ class PlayerService : AccessibilityService() {
+@@ -60,4 +68,5 @@ class PlayerService : AccessibilityService() {
      private val windowIdentity = WindowIdentity()
      private var preferDisplayCapture = false
 +    private val visionSettings by lazy { Settings(this) }
      var foregroundDetail = "Waiting for the selected game."
          private set
-@@ -82,4 +90,6 @@ class PlayerService : AccessibilityService() {
+@@ -82,4 +91,6 @@ class PlayerService : AccessibilityService() {
              }
          }
 +        if (preview != null && event != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
 +            event.packageName?.toString() !in listOf(profile?.packageName, packageName)) hideVision()
          if (::controller.isInitialized && controller.running) {
              handler.removeCallbacks(foregroundCheck)
-@@ -258,31 +268,53 @@ class PlayerService : AccessibilityService() {
+@@ -258,31 +269,57 @@ class PlayerService : AccessibilityService() {
 
      /** Read only visible, non-editable labels in the already verified game window. */
 -    internal fun gameLabels(frame:GameFrame):List<app.gamelearner.agent.ScreenWord> {
@@ -171,6 +172,7 @@ index 5b74a88..19fc5f8 100644
 +            .getOrNull() ?: return emptyList()
 +        val queue = java.util.ArrayDeque<Pair<android.view.accessibility.AccessibilityNodeInfo, Rect?>>()
 +        val labels = ArrayList<ScreenWord>()
++        val unlabeled = linkedMapOf<Rect, ScreenWord>()
 +        queue.add(root to null)
 +        var visited = 0
 +        while (queue.isNotEmpty() && visited++ < 220) {
@@ -189,45 +191,48 @@ index 5b74a88..19fc5f8 100644
 +                val ad = VisionPolicy.adContainer(node.className?.toString().orEmpty())
 +                val texts = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
 +                    .filter { it.isNotBlank() }.distinct()
-+                fun emit(text: String, box: Rect, clickableLabel: Boolean) {
-+                    labels.add(ScreenWord(text.take(150),
++                fun label(text: String, box: Rect, clickableLabel: Boolean) =
++                    ScreenWord(text.take(150),
 +                        ((box.exactCenterX() - frame.bounds.left) * 100 / frame.bounds.width()).roundToInt(),
 +                        ((box.exactCenterY() - frame.bounds.top) * 100 / frame.bounds.height()).roundToInt(),
 +                        (box.height() * 100f / frame.bounds.height()).roundToInt().coerceAtLeast(1),
 +                        nativeClickable = clickableLabel,
 +                        width = (box.width() * 100f / frame.bounds.width()).roundToInt().coerceAtLeast(1),
-+                        adSurface = ad))
-+                }
++                        adSurface = ad)
 +                if (ad) {
-+                    emit("Advertisement", r, false)
++                    labels.add(label("Advertisement", r, false))
 +                    continue
                  }
 -                for(i in 0 until minOf(node.childCount,25)){
 -                    if(queue.size>=100)break
 -                    runCatching{node.getChild(i)}.getOrNull()?.let{queue.add(it)}
-+                for (text in texts) emit(text, button ?: r, button != null)
-+                if (clickable && small && texts.isEmpty() && node.childCount == 0) {
-+                    emit("Unlabeled control", r, true)
++                for (text in texts) labels.add(label(text, button ?: r, button != null))
++                // An icon can have decorative children and no text. Keep its bounds
++                // unless a descendant later supplies the actual button label.
++                if (button != null && texts.isNotEmpty()) unlabeled.remove(button)
++                if (clickable && small && texts.isEmpty()) {
++                    unlabeled[r] = label("Unlabeled control", r, true).copy(visualHint = true)
                  }
              }
 +            // Game views may have an empty or invisible layout parent.
 +            for (i in 0 until minOf(node.childCount, 48)) {
 +                if (queue.size >= 140) break
-+                runCatching { node.getChild(i) }.getOrNull()?.let { queue.add(it to button) }
++                runCatching { node.getChild(i) }.getOrNull()?.let { queue.add(it to (button ?: parentButton)) }
 +            }
          }
 -        return labels.distinctBy{Triple(it.text,it.x,it.y)}
++        labels.addAll(unlabeled.values)
 +        return labels.distinctBy { Triple(it.text, it.x, it.y) }
      }
 
-@@ -297,5 +329,5 @@ class PlayerService : AccessibilityService() {
+@@ -297,5 +334,5 @@ class PlayerService : AccessibilityService() {
 
      private fun restoreControlsAfterCapture(token: Long) {
 -        if (activeSession && token == sessionEpoch.get() && teaching == null) {
 +        if (activeSession && token == sessionEpoch.get() && teaching == null && preview == null) {
              val panel = overlay
              if (panel != null) {
-@@ -400,5 +432,6 @@ class PlayerService : AccessibilityService() {
+@@ -400,5 +437,6 @@ class PlayerService : AccessibilityService() {
                              error("Blank game screenshot. Waiting for visible game content.")
                          }
 -                        val scale = minOf(1.0, 960.0 / max(crop.width, crop.height))
@@ -235,7 +240,7 @@ index 5b74a88..19fc5f8 100644
 +                        val scale = minOf(1.0, longEdge.toDouble() / max(crop.width, crop.height))
                          val small = if (scale < 1.0) {
                              Bitmap.createScaledBitmap(crop, (crop.width * scale).toInt(), (crop.height * scale).toInt(), true).also {
-@@ -406,6 +439,9 @@ class PlayerService : AccessibilityService() {
+@@ -406,6 +444,9 @@ class PlayerService : AccessibilityService() {
                              }
                          } else crop
 +                        ownedPixels = small
@@ -246,7 +251,7 @@ index 5b74a88..19fc5f8 100644
 +                        deliver(Result.success(frame))
                      } catch (error: Throwable) {
                          ownedPixels?.let { if (!it.isRecycled) it.recycle() }
-@@ -498,4 +534,8 @@ class PlayerService : AccessibilityService() {
+@@ -498,4 +539,8 @@ class PlayerService : AccessibilityService() {
              return
          }
 +        if (!frame.bands.permits(action)) {
@@ -255,7 +260,7 @@ index 5b74a88..19fc5f8 100644
 +        }
          val projected = action.points.map { point ->
              Pair(
-@@ -540,4 +580,18 @@ class PlayerService : AccessibilityService() {
+@@ -540,4 +585,18 @@ class PlayerService : AccessibilityService() {
                  return
              }
 +            if (profile?.id != "practice") {
@@ -274,14 +279,14 @@ index 5b74a88..19fc5f8 100644
 +            }
              // Never send touches into the navigation bar or another window covering the target.
              val region = Region()
-@@ -604,5 +658,5 @@ class PlayerService : AccessibilityService() {
+@@ -604,5 +663,5 @@ class PlayerService : AccessibilityService() {
          }
          val title = TextView(this).apply {
 -            text = "GAMELEARNER 2.2  ·  drag to move"
 +            text = "GAMELEARNER 2.3  ·  drag to move"
              textSize = 10f; setTextColor(Color.rgb(150, 242, 200))
              setPadding(dp(6), dp(3), dp(6), dp(4))
-@@ -628,5 +682,8 @@ class PlayerService : AccessibilityService() {
+@@ -628,5 +687,8 @@ class PlayerService : AccessibilityService() {
          feedback.addView(executeButton, LinearLayout.LayoutParams(0, dp(40), 1f))
          column.addView(feedback)
 -        column.addView(miniButton("Refresh game detection") {
@@ -291,7 +296,7 @@ index 5b74a88..19fc5f8 100644
 +        visionRow.addView(miniButton("Refresh game") {
              controller.pause("Refreshing Android window detection. Tap the game once.")
              refreshWindowCache()
-@@ -638,5 +695,6 @@ class PlayerService : AccessibilityService() {
+@@ -638,5 +700,6 @@ class PlayerService : AccessibilityService() {
                  }
              }, 400)
 -        }, LinearLayout.LayoutParams(-1, dp(36)))
@@ -299,13 +304,13 @@ index 5b74a88..19fc5f8 100644
 +        column.addView(visionRow)
          if (profile?.id == "practice") {
              column.addView(miniButton("Tap test (no screenshot or AI)") { testPracticeTap() },
-@@ -708,4 +766,5 @@ class PlayerService : AccessibilityService() {
+@@ -708,4 +771,5 @@ class PlayerService : AccessibilityService() {
      }
      fun hideControls() {
 +        hideVision()
          clearDecision()
          overlay?.let { runCatching { windowsManager.removeView(it) } }
-@@ -713,8 +772,114 @@ class PlayerService : AccessibilityService() {
+@@ -713,8 +777,143 @@ class PlayerService : AccessibilityService() {
      }
 
 +    private fun hideVision() {
@@ -352,17 +357,28 @@ index 5b74a88..19fc5f8 100644
 +        }
 +        val description = "$source  ·  ${frame.bitmap.width} × ${frame.bitmap.height}" +
 +            (if (frame.bands.masked) "  ·  banner excluded" else "") +
-+            "\n${labels.count { !it.visualHint }} labels  ·  ${labels.count { it.visualHint }} shapes  ·  ${possible.size} free targets"
++            "\n${labels.count { !it.visualHint }} labels  ·  ${labels.count { it.visualHint }} unlabeled  ·  ${possible.size} free targets"
 +        panel.addView(caption(mode, true))
 +        panel.addView(caption(description))
-+        panel.addView(VisionView(frame, labels, possible), LinearLayout.LayoutParams(-1, 0, 1f))
-+        panel.addView(caption("Blue boxes show labels. Gold marks possible controls. Green rings show free targets before learning checks."))
++        val detail = caption("Tap the image to inspect a control. Blue shows text, gold marks possible buttons and green rings show free targets.").apply {
++            minLines = 2
++            maxLines = 3
++            ellipsize = android.text.TextUtils.TruncateAt.END
++            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
++        }
++        panel.addView(VisionView(frame, labels, possible) { detail.text = it }, LinearLayout.LayoutParams(-1, 0, 1f))
++        panel.addView(detail)
 +        panel.addView(miniButton("Close preview · stay paused") { hideVision() }, LinearLayout.LayoutParams(-1, dp(46)))
 +        val params = WindowManager.LayoutParams(
 +            frame.bounds.width(), frame.bounds.height(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
 +            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
 +                WindowManager.LayoutParams.FLAG_SECURE, PixelFormat.TRANSLUCENT
-+        ).apply { gravity = Gravity.TOP or Gravity.LEFT; x = frame.bounds.left; y = frame.bounds.top }
++        ).apply {
++            gravity = Gravity.TOP or Gravity.START
++            x = if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL)
++                displayBounds().right - frame.bounds.right else frame.bounds.left
++            y = frame.bounds.top
++        }
 +        overlay?.visibility = View.INVISIBLE
 +        preview = panel
 +        runCatching { windowsManager.addView(panel, params) }.onSuccess {
@@ -377,18 +393,37 @@ index 5b74a88..19fc5f8 100644
 +
 +    private inner class VisionView(
 +        private val frame: GameFrame, private val labels: List<ScreenWord>, private val targets: List<TouchPoint>,
++        private val describe: (String) -> Unit,
 +    ) : View(this@PlayerService) {
++        init {
++            isClickable = true
++            contentDescription = "Inspect the paused game image"
++        }
++        private var selectedPoint: Pair<Int, Int>? = null
++        private fun fit() = PreviewBounds.fit(width, height, frame.bitmap.width, frame.bitmap.height)
++        override fun onTouchEvent(event: MotionEvent): Boolean {
++            if (event.actionMasked == MotionEvent.ACTION_UP && !frame.bitmap.isRecycled) {
++                selectedPoint = fit()?.point(event.x, event.y)
++                if (selectedPoint != null) performClick()
++                else describe("Tap inside the game image to inspect a control.")
++            }
++            return true
++        }
++        override fun performClick(): Boolean {
++            super.performClick()
++            val (x, y) = selectedPoint ?: (50 to 50)
++            describe(VisionPolicy.describeAt(labels, frame.bands, x, y))
++            return true
++        }
 +        private val brush = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 +        private val box = RectF()
 +        override fun onDraw(canvas: Canvas) {
 +            val b = frame.bitmap
 +            if (b.isRecycled || width <= 0 || height <= 0) return
-+            val scale = minOf(width.toFloat() / b.width, height.toFloat() / b.height)
-+            val w = b.width * scale
-+            val h = b.height * scale
-+            canvas.save()
-+            canvas.translate((width - w) / 2, (height - h) / 2)
-+            box.set(0f, 0f, w, h)
++            val area = fit() ?: return
++            val w = area.width
++            val h = area.height
++            box.set(area.left, area.top, area.left + w, area.top + h)
 +            brush.style = Paint.Style.FILL
 +            canvas.drawBitmap(b, null, box, brush)
 +            brush.style = Paint.Style.STROKE
@@ -396,7 +431,7 @@ index 5b74a88..19fc5f8 100644
 +            for (word in labels) {
 +                brush.color = if (word.visualHint || word.nativeClickable || word.outlined)
 +                    Color.rgb(255, 201, 88) else Color.rgb(102, 193, 255)
-+                val x = w * word.x / 100; val y = h * word.y / 100
++                val x = area.left + w * word.x / 100; val y = area.top + h * word.y / 100
 +                val rx = w * word.width.coerceAtLeast(2) / 200
 +                val ry = h * word.h.coerceAtLeast(2) / 200
 +                box.set(x - rx, y - ry, x + rx, y + ry)
@@ -404,8 +439,7 @@ index 5b74a88..19fc5f8 100644
 +            }
 +            brush.color = Color.rgb(82, 255, 157)
 +            brush.strokeWidth = dp(2).toFloat()
-+            for (target in targets) canvas.drawCircle(w * target.x, h * target.y, dp(8).toFloat(), brush)
-+            canvas.restore()
++            for (target in targets) canvas.drawCircle(area.left + w * target.x, area.top + h * target.y, dp(8).toFloat(), brush)
 +        }
 +        override fun onDetachedFromWindow() {
 +            super.onDetachedFromWindow()
@@ -420,7 +454,7 @@ index 5b74a88..19fc5f8 100644
 +            frame.bitmap.recycle()
              setStatus("Open the selected game before teaching a move.")
              return
-@@ -726,6 +891,8 @@ class PlayerService : AccessibilityService() {
+@@ -726,6 +925,8 @@ class PlayerService : AccessibilityService() {
              if (teaching !== view) return@TeachView
              removeTeaching()
 -            if (!activeSession || token != sessionEpoch.get()) return@TeachView
@@ -455,7 +489,7 @@ index 8584532..fbbbed7 100644
          // Keep the nearest human-rejected example ahead of additional successes.
          val negative = memories.firstOrNull { it.bad > 0 } ?: memories.firstOrNull { it.autoBad > it.autoGood }
 diff --git a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt b/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
-index bf13a2f..9a19275 100644
+index bf13a2f..38c09b5 100644
 --- a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
 +++ b/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
 @@ -7,7 +7,9 @@ internal data class GameContext(val words: List<ScreenWord>, val instructions: L
@@ -498,7 +532,7 @@ index bf13a2f..9a19275 100644
 +        }
 +        val move = prior.recall(eligible, key, 0, false)?.action ?: return null
 +        return move.copy(confidence = .99, reason = "Recalled your confirmed tutorial move.",
-+            stateSummary = "Tutorial with matching gesture").takeIf { novel(it, c, true) }
++            stateSummary = "CTX|tutorial|confirmed").takeIf { novel(it, c, true) }
 +    }
 +
      fun discoveryHint(stalled:Int):String = when(stalled.coerceAtLeast(0)%4){
@@ -520,8 +554,19 @@ index bf13a2f..9a19275 100644
 +            VisualKey.targetDistance(t.key,key,t.action)<.05
      fun avoided(key:String,c:GameContext,action:GameAction):Boolean {
          val matches=recent.filter{matching(it,key,c) && AdaptivePolicy.sameAction(it.action,action)}
+diff --git a/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt b/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
+index 725fc11..5c6dee0 100644
+--- a/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
++++ b/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
+@@ -12,5 +12,5 @@ internal object DecisionGuard {
+             val t=i/16f;TouchPoint(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)}}
+         return words.any{w-> FreeMenuPolicy.risky(w.text) && points.any{p->
+-            abs(w.x-p.x*100)<=12 && abs(w.y-p.y*100)<=maxOf(5,w.h+1)}}
++            abs(w.x-p.x*100)<=maxOf(12,w.width/2+2) && abs(w.y-p.y*100)<=maxOf(5,w.h+1)}}
+     }
+ }
 diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
-index d66f953..c85dc4e 100644
+index d66f953..9ec1621 100644
 --- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
 +++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
 @@ -53,5 +53,5 @@ class PlayController(private val service: PlayerService) {
@@ -674,14 +719,15 @@ index d66f953..c85dc4e 100644
 +                        if (stable && isCurrent(token)) lastContext = fresh
                          val currentSignature = ScreenFeatures.fromBitmap(current.bitmap)
                          val currentKey = ScreenFeatures.visualKey(current.bitmap)
-@@ -597,5 +624,5 @@ class PlayController(private val service: PlayerService) {
+@@ -597,5 +624,6 @@ class PlayController(private val service: PlayerService) {
              steps++
              idleKey="";idleStreak=0
 -            val recalled=source=="memory" || (source=="yarn" && action.reason.contains("learned +") && !action.reason.contains("learned +0/-0"))
-+            val recalled=source=="memory" || (source=="tutorial" && action.reason == "Recalled your confirmed tutorial move.") || (source=="yarn" && action.reason.contains("learned +") && !action.reason.contains("learned +0/-0"))
++            val recalled = source == "memory" || (source == "tutorial" && action.stateSummary == "CTX|tutorial|confirmed") ||
++                (source == "yarn" && action.reason.contains("learned +") && !action.reason.contains("learned +0/-0"))
              if(recalled)recalledSteps++
              SessionMonitor.move(recalled)
-@@ -606,5 +633,6 @@ class PlayController(private val service: PlayerService) {
+@@ -606,5 +634,6 @@ class PlayController(private val service: PlayerService) {
                      yarnScanner.clear()
                      repeatGuard.record(key,action)
 -                    if(settings.discoverControls && game.id!="practice")trials.record(key,lastContext,action)
@@ -689,14 +735,14 @@ index d66f953..c85dc4e 100644
 +                    if(settings.discoverControls && game.id!="practice")trials.record(key,before,action)
                      val id = memory.record(game.packageName, memoryGoal(game, actionGoal), signature, action, source, key)
                      val attempt=if(activeLabSession.isNotBlank())LearningLab.newId() else ""
-@@ -613,5 +641,5 @@ class PlayController(private val service: PlayerService) {
+@@ -613,5 +642,5 @@ class PlayController(private val service: PlayerService) {
                          if (!isCurrent(token)) return@post
                          lastRecordId = id
 -                        transition = Transition(id, key, source, action, SystemClock.elapsedRealtime(),attempt)
 +                        transition = Transition(id, key, source, action, SystemClock.elapsedRealtime(), attempt, before)
                          main.postDelayed({ if (isCurrent(token)) observe(token) }, RecoveryPace.afterMove(settings.pace,source,game.dynamic))
                      }
-@@ -623,45 +651,92 @@ class PlayController(private val service: PlayerService) {
+@@ -623,45 +652,92 @@ class PlayController(private val service: PlayerService) {
      }
 
 -    fun teach() {
@@ -826,10 +872,10 @@ index d66f953..c85dc4e 100644
      }
 diff --git a/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
 new file mode 100644
-index 0000000..cd20f06
+index 0000000..059f8ad
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,195 @@
 +package app.gamelearner.agent
 +
 +import kotlin.math.abs
@@ -844,7 +890,45 @@ index 0000000..cd20f06
 +    val masked get() = top > 0 || bottom < 100
 +}
 +
++/** Map taps only inside the fitted still image, never in its surrounding margins. */
++internal data class PreviewBounds(val left: Float, val top: Float, val width: Float, val height: Float) {
++    fun point(x: Float, y: Float): Pair<Int, Int>? {
++        if (x !in left..(left + width) || y !in top..(top + height)) return null
++        return (100f * (x - left) / width).roundToInt() to (100f * (y - top) / height).roundToInt()
++    }
++    companion object {
++        fun fit(w: Int, h: Int, imageWidth: Int, imageHeight: Int): PreviewBounds? {
++            if (minOf(w, h, imageWidth, imageHeight) < 1) return null
++            val scale = minOf(w.toFloat() / imageWidth, h.toFloat() / imageHeight)
++            val width = imageWidth * scale
++            val height = imageHeight * scale
++            return PreviewBounds((w - width) / 2, (h - height) / 2, width, height)
++        }
++    }
++}
++
 +internal object VisionPolicy {
++    fun describeAt(words: List<ScreenWord>, bands: BannerBands, x: Int, y: Int): String {
++        val at = "$x%, $y%  ·  "
++        if (bands.blocked) return "The ad area could not be isolated. Play is paused."
++        if (!bands.allows(y.toFloat())) return at + "Excluded banner area"
++        val match = words.filter { !it.fragment && abs(it.x - x) <= it.width / 2 + 2 &&
++            abs(it.y - y) <= it.h / 2 + 2 }.minByOrNull {
++            abs(it.x - x) + abs(it.y - y) + if (it.visualHint) 5 else 0
++        } ?: return at + "No label or control detected here. Close the preview to teach a move."
++        val description = when {
++            match.visualHint && match.nativeClickable -> "Android button without a label"
++            match.visualHint -> "Possible button shape without a label"
++            match.nativeClickable -> "Android button · ${match.text}"
++            match.outlined -> "Text inside a button shape · ${match.text}"
++            else -> "Text · ${match.text}"
++        }
++        return at + description.replace('\n', ' ').take(100)
++    }
++
++    fun needsContrast(careful: Boolean, first: List<ScreenWord>, native: List<ScreenWord>): Boolean =
++        careful || (first.count { !it.fragment } < 3 && native.none { it.nativeClickable && !it.visualHint })
++
 +    fun captureEdge(pace: Int) = when (pace) { 1 -> 1280; 2 -> 1920; else -> 1600 }
 +    fun modelEdge(pace: Int, dynamic: Boolean, detailed: Boolean) = when {
 +        detailed || pace == 2 -> 1280
@@ -939,7 +1023,8 @@ index 0000000..cd20f06
 +            !w.fragment && !w.visualHint && abs(w.x - 100f * p.x) <= 3 && abs(w.y - 100f * p.y) <= 3
 +        }.map { FreeMenuPolicy.normalize(it.text) }.filter { it.isNotBlank() }.toSet()
 +        val original = labelsAt(before)
-+        return original.isEmpty() || labelsAt(after).any { it in original }
++        val current = labelsAt(after)
++        return if (original.isEmpty()) current.isEmpty() else current.any { it in original }
 +    }
 +}
 +
@@ -987,7 +1072,7 @@ index 0000000..cd20f06
 +    }
 +}
 diff --git a/app/src/main/java/app/gamelearner/agent/YarnVision.kt b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
-index 8dba5c0..a390f7f 100644
+index 8dba5c0..54e8b1a 100644
 --- a/app/src/main/java/app/gamelearner/agent/YarnVision.kt
 +++ b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
 @@ -18,4 +18,8 @@ internal data class ScreenWord(
@@ -999,7 +1084,7 @@ index 8dba5c0..a390f7f 100644
 +    val outlined: Boolean = false,
  )
 
-@@ -24,20 +28,43 @@ internal class ScreenReader : AutoCloseable {
+@@ -24,20 +28,42 @@ internal class ScreenReader : AutoCloseable {
      private val reader by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
      private var initialized = false
 -    private var ocrKey=""
@@ -1016,8 +1101,7 @@ index 8dba5c0..a390f7f 100644
 +        val bitmap = frame.bitmap
 +        if (frame.bands.blocked) return GameContext(emptyList(), emptyList(), false, false, "blocked")
 +        val first = readFresh(bitmap, false)
-+        val sparse = first.count { !it.fragment } < 3 && frame.labels.none { it.nativeClickable }
-+        val ocr = if (careful || sparse) first + readFresh(bitmap, true) else first
++        val ocr = if (VisionPolicy.needsContrast(careful, first, frame.labels)) first + readFresh(bitmap, true) else first
 +        val labels = VisionPolicy.merge(frame.labels, ocr, frame.bands)
 +        if (VisionPolicy.isAd(labels)) return GameContext(labels, emptyList(), false, false, "blocked")
 +        val scale = 192.0 / maxOf(bitmap.width, bitmap.height)
@@ -1056,7 +1140,7 @@ index 8dba5c0..a390f7f 100644
 +        }
          val task = try { reader.process(InputImage.fromBitmap(input, 0)) }
              catch(error: Exception){ input.recycle();throw error }
-@@ -48,5 +75,6 @@ internal class ScreenReader : AutoCloseable {
+@@ -48,5 +74,6 @@ internal class ScreenReader : AutoCloseable {
              return ScreenWord(text.take(150), (100f * rect.centerX() / bitmap.width).roundToInt(),
                  (100f * rect.centerY() / bitmap.height).roundToInt(),
 -                (100f * rect.height() / bitmap.height).roundToInt(), fragment = fragment)
@@ -1064,7 +1148,7 @@ index 8dba5c0..a390f7f 100644
 +                width = (100f * rect.width() / bitmap.width).roundToInt().coerceAtLeast(1))
          }
          val lines = result.textBlocks.flatMap { it.lines }
-@@ -55,9 +83,14 @@ internal class ScreenReader : AutoCloseable {
+@@ -55,9 +82,14 @@ internal class ScreenReader : AutoCloseable {
              line.elements.mapNotNull { word(it.text, it.boundingBox, true) }
          }
 -        (labels + tokens).distinctBy { Triple(it.text, it.x, it.y) }.take(100)
@@ -1083,7 +1167,7 @@ index 8dba5c0..a390f7f 100644
 +            FreeMenuPolicy.phase(words.map { it.text }) == "blocked") return null
          val candidate = words.filter { w ->
              !w.fragment && w.x in 12..88 && w.y in 22..93 && FreeMenuPolicy.accepts(phase, w.text) &&
-@@ -69,6 +102,4 @@ internal class ScreenReader : AutoCloseable {
+@@ -69,6 +101,4 @@ internal class ScreenReader : AutoCloseable {
              120, .92, "Free menu: ${candidate.text}", "MENU5|$phase|${FreeMenuPolicy.normalize(candidate.text)}")
      }
 -
@@ -1112,10 +1196,10 @@ index 73bb5dc..e645488 100644
          val weird = "\u2000\"\\".repeat(1000)
 diff --git a/app/src/test/java/app/gamelearner/agent/VisionPolicyTest.kt b/app/src/test/java/app/gamelearner/agent/VisionPolicyTest.kt
 new file mode 100644
-index 0000000..8c2166e
+index 0000000..5129fed
 --- /dev/null
 +++ b/app/src/test/java/app/gamelearner/agent/VisionPolicyTest.kt
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,213 @@
 +package app.gamelearner.agent
 +
 +import org.junit.Assert.*
@@ -1127,6 +1211,42 @@ index 0000000..8c2166e
 +    private fun screen(vararg lines: String) = ContextPolicy.inspect(lines.map { word(it) })
 +    private val tap = GameAction("tap", listOf(TouchPoint(.5f, .7f)), 120, .99, "Play", "Menu")
 +    private val key = VisualKey.encode(IntArray(1024) { 0xff112233.toInt() })
++
++    @Test fun previewMapsPortraitAndLandscapeWithoutSelectingTheMargins() {
++        val portrait = requireNotNull(PreviewBounds.fit(400, 400, 800, 1600))
++        assertEquals(50 to 70, portrait.point(200f, 280f))
++        assertNull(portrait.point(40f, 280f))
++        val landscape = requireNotNull(PreviewBounds.fit(400, 400, 1600, 800))
++        assertEquals(25 to 80, landscape.point(100f, 260f))
++        assertNull(landscape.point(100f, 30f))
++        assertNull(PreviewBounds.fit(0, 400, 1600, 800))
++    }
++
++    @Test fun inspectingAPointReportsLabelsIconsUnseenControlsAndExcludedBanners() {
++        val icon = word("Unlabeled control").copy(nativeClickable = true, visualHint = true)
++        val words = listOf(icon, word("Play"), word("Token", 10, 20).copy(fragment = true))
++        assertTrue(VisionPolicy.describeAt(words, BannerBands(), 50, 70).endsWith("Play"))
++        assertTrue(VisionPolicy.describeAt(listOf(icon), BannerBands(), 50, 70).contains("without a label"))
++        assertTrue(VisionPolicy.describeAt(words, BannerBands(), 10, 20).contains("No label"))
++        assertTrue(VisionPolicy.describeAt(words, BannerBands(bottom = 88), 35, 94).contains("Excluded"))
++    }
++
++    @Test fun silentNativeIconsDoNotPreventTheSecondOcrPass() {
++        val icon = word("Unlabeled control").copy(nativeClickable = true, visualHint = true)
++        val sparse = listOf(word("Level 12"), word("Continue").copy(fragment = true))
++        assertTrue(VisionPolicy.needsContrast(false, sparse, listOf(icon)))
++        val labels = listOf(word("Level 1"), word("Inventory"), word("Play"))
++        assertFalse(VisionPolicy.needsContrast(false, labels, emptyList()))
++        assertTrue(VisionPolicy.needsContrast(true, labels, listOf(icon)))
++    }
++
++    @Test fun stopsAtNewLabelsAndChecksTheEntireWidthOfAPaidButton() {
++        assertFalse(VisionPolicy.recheck(screen(), screen("Exit"), tap))
++        assertTrue(VisionPolicy.recheck(screen(), ContextPolicy.inspect(listOf(word("Play", 85))), tap))
++        val paid = word("Buy", x = 70, width = 55).copy(nativeClickable = true)
++        assertTrue(DecisionGuard.riskyTarget(listOf(paid), tap))
++        assertFalse(DecisionGuard.riskyTarget(listOf(paid.copy(width = 8)), tap))
++    }
 +
 +    @Test fun smallTextGetsHigherResolutionWithinTheSceneGuardLimit() {
 +        assertEquals(1280, VisionPolicy.captureEdge(1))
