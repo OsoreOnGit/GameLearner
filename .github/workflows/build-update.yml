@@ -2,10 +2,11 @@ name: Build signed update
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'codex/**']
     paths:
       - GameLearner-0.2-adaptive-source.zip
       - 'patches/**'
+      - 'tools/test_session_history.py'
       - '.github/workflows/build-update.yml'
 permissions:
   contents: read
@@ -15,9 +16,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Validate build inputs
-        env:
-          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+      - name: Validate source archive
         shell: bash
         run: |
           set -euo pipefail
@@ -27,6 +26,11 @@ jobs:
             exit 1
           fi
           unzip -tq "$archive"
+      - name: Validate signing input on main
+        if: github.ref == 'refs/heads/main'
+        env:
+          PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
+        run: |
           if [[ -z "$PREVIEW_KEYSTORE_BASE64" ]]; then
             echo "::error::Set the repository Actions secret PREVIEW_KEYSTORE_BASE64 before building."
             exit 1
@@ -96,14 +100,31 @@ jobs:
           patch --batch --fuzz=0 -p1 -d GameLearner < "$RUNNER_TEMP/context.patch"
           grep -Fq 'versionCode = 21' GameLearner/app/build.gradle.kts
           test -f GameLearner/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
+      - name: Apply 2.2 Session Memory
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'e8be0e022c94e4d37b6026418415c422b5244093864cefd6efecd7ca8926e87c  patches/v22/session-memory.patch' | sha256sum --check
+          patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v22/session-memory.patch
+          patch --batch --fuzz=0 -p1 -d GameLearner < patches/v22/session-memory.patch
+          grep -Fq 'versionCode = 22' GameLearner/app/build.gradle.kts
+          python3 tools/test_session_history.py -v
       - name: Package editable source
-        run: zip -qr GameLearner-2.1-alpha-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
+        run: zip -qr GameLearner-2.2-alpha-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
       - uses: actions/upload-artifact@v4
         with:
-          name: GameLearner-2.1-alpha-source
-          path: GameLearner-2.1-alpha-source.zip
+          name: GameLearner-2.2-alpha-source
+          path: GameLearner-2.2-alpha-source.zip
           if-no-files-found: error
+      - name: Test and lint branch without the update key
+        if: github.ref != 'refs/heads/main'
+        working-directory: GameLearner
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest lintDebug assembleDebug
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -F "name='app.gamelearner' versionCode='22' versionName='2.2.0-alpha'"
       - name: Build and validate with original signing certificate
+        if: github.ref == 'refs/heads/main'
         env:
           PREVIEW_KEYSTORE_BASE64: ${{ secrets.PREVIEW_KEYSTORE_BASE64 }}
         shell: bash
@@ -118,20 +139,21 @@ jobs:
           ./gradlew "-PpreviewKeystore=$key" testDebugUnitTest lintDebug assembleDebug
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | tee "$RUNNER_TEMP/apk-info.txt"
-          grep -Fq "name='app.gamelearner' versionCode='21' versionName='2.1.0-alpha'" "$RUNNER_TEMP/apk-info.txt"
+          grep -Fq "name='app.gamelearner' versionCode='22' versionName='2.2.0-alpha'" "$RUNNER_TEMP/apk-info.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
           grep -qi '16999723eee8867e044d0be248be8a1a60d538003d60f0c73d93836af0e51c17' "$RUNNER_TEMP/cert.txt"
           mkdir -p dist
-          cp "$apk" dist/GameLearner-2.1-alpha.apk
+          cp "$apk" dist/GameLearner-2.2-alpha.apk
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
         with:
-          name: GameLearner-2.1-alpha
-          path: GameLearner/dist/GameLearner-2.1-alpha.apk
+          name: GameLearner-2.2-alpha
+          path: GameLearner/dist/GameLearner-2.2-alpha.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GameLearner-2.1-alpha-test-reports
+          name: GameLearner-2.2-alpha-test-reports
           path: |
             GameLearner/app/build/test-results/
             GameLearner/app/build/reports/
