@@ -1,0 +1,1295 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index c0afffb..aba70c1 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -12,6 +12,6 @@ android {
+         minSdk = 31
+         targetSdk = 35
+-        versionCode = 22
+-        versionName = "2.2.0-alpha"
++        versionCode = 23
++        versionName = "2.3.0-alpha"
+         ndk { abiFilters += listOf("arm64-v8a") }
+     }
+diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
+index 49d18a5..2a7fae6 100644
+--- a/app/src/main/java/app/gamelearner/MainActivity.kt
++++ b/app/src/main/java/app/gamelearner/MainActivity.kt
+@@ -172,5 +172,5 @@ class MainActivity : Activity() {
+
+     private fun buildInterface() {
+-        content.addView(text("GAMELEARNER  /  2.2 SESSION MEMORY", 12f, accent, true))
++        content.addView(text("GAMELEARNER  /  2.3 GAME VISION", 12f, accent, true))
+         content.addView(text("Command center", 36f, Color.WHITE, true).apply {
+             setPadding(0, dp(15), 0, dp(10))
+@@ -193,5 +193,5 @@ class MainActivity : Activity() {
+         live.addView(button("Stop active session"){PlayerService.instance?.stopPlaying()})
+         live.addView(button("Copy diagnostics"){
+-            val report="GameLearner 2.2 Session Memory\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
++            val report="GameLearner 2.3 Game Vision\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
+                 "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
+                 "Controls: ${PlayerService.instance!=null}\nStatus: ${PlayerService.status}\n"+
+@@ -327,5 +327,5 @@ class MainActivity : Activity() {
+         val pace=Spinner(this)
+         pace.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,
+-            listOf("Balanced · fast vision + AI","Fast · shorter waits","Careful · AI first + longer waits"))
++            listOf("Balanced · fast vision + AI","Fast · shorter waits","Careful · detailed vision + longer waits"))
+         pace.setSelection(settings.pace)
+         pace.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+@@ -334,4 +334,5 @@ class MainActivity : Activity() {
+         }
+         play.addView(pace)
++        play.addView(text("Missing a control? Try Careful for small text. In the game, expand the controls and tap Check vision to pause and see detected labels and targets. Close the preview, then use Teach to show a move or Play to resume.", 12f, muted))
+         play.addView(text("Device heat protection is automatic. Fast vision is used only when the known Yarn layout can be verified.",12f,muted))
+         play.addView(text("Review is optional. When off, successful recalled moves and new AI decisions run automatically. Stop ends the session.", 12f, muted))
+@@ -399,5 +400,5 @@ class MainActivity : Activity() {
+             }.setNegativeButton("Cancel", null).show()
+         })
+-        val about = section("About 2.2 Session Memory", "Local experimental gameplay with persistent outcome-based learning.",3)
++        val about = section("About 2.3 Game Vision", "Local experimental gameplay with persistent outcome-based learning.",3)
+         about.addView(text(
+             "• Watches the selected game and proposes taps, holds, swipes, or waits.\n" +
+diff --git a/app/src/main/java/app/gamelearner/access/GameFrame.kt b/app/src/main/java/app/gamelearner/access/GameFrame.kt
+index 86d2708..485b131 100644
+--- a/app/src/main/java/app/gamelearner/access/GameFrame.kt
++++ b/app/src/main/java/app/gamelearner/access/GameFrame.kt
+@@ -3,9 +3,12 @@ package app.gamelearner.access
+ import android.graphics.Bitmap
+ import android.graphics.Rect
++import app.gamelearner.agent.BannerBands
++import app.gamelearner.agent.ScreenWord
++import app.gamelearner.agent.VisionPolicy
+ import java.io.ByteArrayOutputStream
+ import kotlin.math.max
+
+-data class GameFrame(
+-    val bitmap: Bitmap,
++class GameFrame(
++    bitmap: Bitmap,
+     val bounds: Rect,
+     val capturedAt: Long,
+@@ -13,12 +16,38 @@ data class GameFrame(
+     val packageName: String,
+     val windowId: Int,
++    val windowCapture: Boolean = false,
+ ) {
++    var bitmap = bitmap
++        private set
++    internal var labels: List<ScreenWord> = emptyList()
++        private set
++    internal var bands = BannerBands()
++        private set
++
++    /** Keep pixels, OCR, memory keys and gesture coordinates in one coordinate system. */
++    internal fun prepare(native: List<ScreenWord>) {
++        bands = VisionPolicy.bands(native)
++        labels = native.filter { bands.visible(it) }
++        if (!bands.masked || bands.blocked) return
++        if (!bitmap.isMutable) {
++            val old = bitmap
++            bitmap = old.copy(Bitmap.Config.ARGB_8888, true) ?: error("Could not isolate the game area.")
++            old.recycle()
++        }
++        val canvas = android.graphics.Canvas(bitmap)
++        val paint = android.graphics.Paint().apply { color = android.graphics.Color.rgb(22, 25, 29) }
++        val width = bitmap.width.toFloat()
++        val height = bitmap.height.toFloat()
++        canvas.drawRect(0f, 0f, width, height * bands.top / 100, paint)
++        canvas.drawRect(0f, height * bands.bottom / 100, width, height, paint)
++    }
++
+     fun jpeg(maxEdge:Int=768): ByteArray = ByteArrayOutputStream().use {
+         // Smaller input reduces preprocessing cost without changing normalized coordinates.
+-        val scale = minOf(1.0, maxEdge.coerceIn(480,1024).toDouble() / max(bitmap.width, bitmap.height))
++        val scale = minOf(1.0, maxEdge.coerceIn(480,1280).toDouble() / max(bitmap.width, bitmap.height))
+         val input = if (scale < 1) Bitmap.createScaledBitmap(bitmap,
+             (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true) else bitmap
+         try {
+-            check(input.compress(Bitmap.CompressFormat.JPEG, 80, it)) { "Could not encode the game screen." }
++            check(input.compress(Bitmap.CompressFormat.JPEG, 90, it)) { "Could not encode the game screen." }
+             it.toByteArray()
+         } finally { if (input !== bitmap) input.recycle() }
+diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+index 5b74a88..19fc5f8 100644
+--- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
++++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+@@ -34,4 +34,9 @@ import app.gamelearner.PracticeActivity
+ import app.gamelearner.Settings
+ import app.gamelearner.agent.GameAction
++import app.gamelearner.agent.ScreenWord
++import app.gamelearner.agent.VisionPolicy
++import app.gamelearner.agent.GameContext
++import app.gamelearner.agent.ContextPolicy
++import app.gamelearner.agent.DecisionGuard
+ import app.gamelearner.agent.PlayController
+ import app.gamelearner.agent.TouchPoint
+@@ -53,4 +58,6 @@ class PlayerService : AccessibilityService() {
+     private var decisionDiscard: (() -> Unit)? = null
+     private var teaching: View? = null
++    private var preview: View? = null
++    private val closePreview = Runnable { hideVision() }
+     private var profile: GameProfile? = null
+     private var lastCapture = 0L
+@@ -60,4 +67,5 @@ class PlayerService : AccessibilityService() {
+     private val windowIdentity = WindowIdentity()
+     private var preferDisplayCapture = false
++    private val visionSettings by lazy { Settings(this) }
+     var foregroundDetail = "Waiting for the selected game."
+         private set
+@@ -82,4 +90,6 @@ class PlayerService : AccessibilityService() {
+             }
+         }
++        if (preview != null && event != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
++            event.packageName?.toString() !in listOf(profile?.packageName, packageName)) hideVision()
+         if (::controller.isInitialized && controller.running) {
+             handler.removeCallbacks(foregroundCheck)
+@@ -258,31 +268,53 @@ class PlayerService : AccessibilityService() {
+
+     /** Read only visible, non-editable labels in the already verified game window. */
+-    internal fun gameLabels(frame:GameFrame):List<app.gamelearner.agent.ScreenWord> {
+-        val w=currentWindow(frame.packageName) ?: return emptyList()
+-        if(w.id!=frame.windowId)return emptyList()
+-        val root=runCatching{if(Build.VERSION.SDK_INT>=33)w.getRoot(0) else w.root}.getOrNull()?:return emptyList()
+-        val queue=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+-        val labels=ArrayList<app.gamelearner.agent.ScreenWord>()
+-        queue.add(root);var visited=0
+-        while(queue.isNotEmpty() && visited++<160 && labels.size<70){
+-            val node=queue.removeFirst()
+-            if(node.windowId!=frame.windowId || node.packageName?.toString()!=frame.packageName)continue
+-            if(node.isVisibleToUser && !node.isPassword && !node.isEditable){
+-                val r=Rect().also{node.getBoundsInScreen(it)}
+-                if(r.intersect(frame.bounds)){
+-                    for(label in listOfNotNull(node.text?.toString(),node.contentDescription?.toString()).distinct()){
+-                        if(label.isNotBlank())labels.add(app.gamelearner.agent.ScreenWord(label.take(150),
+-                            ((r.exactCenterX()-frame.bounds.left)*100/frame.bounds.width()).roundToInt(),
+-                            ((r.exactCenterY()-frame.bounds.top)*100/frame.bounds.height()).roundToInt(),
+-                            (r.height()*100f/frame.bounds.height()).roundToInt(),node.isClickable && node.isEnabled))
+-                    }
++    private fun gameLabels(frame: GameFrame, window: AccessibilityWindowInfo): List<ScreenWord> {
++        if (window.id != frame.windowId) return emptyList()
++        val root = runCatching { if (Build.VERSION.SDK_INT >= 33) window.getRoot(0) else window.root }
++            .getOrNull() ?: return emptyList()
++        val queue = java.util.ArrayDeque<Pair<android.view.accessibility.AccessibilityNodeInfo, Rect?>>()
++        val labels = ArrayList<ScreenWord>()
++        queue.add(root to null)
++        var visited = 0
++        while (queue.isNotEmpty() && visited++ < 220) {
++            val (node, parentButton) = queue.removeFirst()
++            val pkg = node.packageName?.toString()
++            if (node.windowId != frame.windowId || (pkg != null && pkg != frame.packageName) ||
++                node.isPassword || node.isEditable) continue
++            val r = Rect().also { node.getBoundsInScreen(it) }
++            val visible = node.isVisibleToUser && pkg == frame.packageName && r.intersect(frame.bounds)
++            val clickable = visible && node.isClickable && node.isEnabled
++            val small = visible && r.width() * 100 <= 85 * frame.bounds.width() &&
++                r.height() * 100 <= 25 * frame.bounds.height()
++            val inherited = parentButton?.takeIf { visible && it.contains(r) && node.isEnabled }
++            val button = if (clickable && small) r else inherited
++            if (visible) {
++                val ad = VisionPolicy.adContainer(node.className?.toString().orEmpty())
++                val texts = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
++                    .filter { it.isNotBlank() }.distinct()
++                fun emit(text: String, box: Rect, clickableLabel: Boolean) {
++                    labels.add(ScreenWord(text.take(150),
++                        ((box.exactCenterX() - frame.bounds.left) * 100 / frame.bounds.width()).roundToInt(),
++                        ((box.exactCenterY() - frame.bounds.top) * 100 / frame.bounds.height()).roundToInt(),
++                        (box.height() * 100f / frame.bounds.height()).roundToInt().coerceAtLeast(1),
++                        nativeClickable = clickableLabel,
++                        width = (box.width() * 100f / frame.bounds.width()).roundToInt().coerceAtLeast(1),
++                        adSurface = ad))
++                }
++                if (ad) {
++                    emit("Advertisement", r, false)
++                    continue
+                 }
+-                for(i in 0 until minOf(node.childCount,25)){
+-                    if(queue.size>=100)break
+-                    runCatching{node.getChild(i)}.getOrNull()?.let{queue.add(it)}
++                for (text in texts) emit(text, button ?: r, button != null)
++                if (clickable && small && texts.isEmpty() && node.childCount == 0) {
++                    emit("Unlabeled control", r, true)
+                 }
+             }
++            // Game views may have an empty or invisible layout parent.
++            for (i in 0 until minOf(node.childCount, 48)) {
++                if (queue.size >= 140) break
++                runCatching { node.getChild(i) }.getOrNull()?.let { queue.add(it to button) }
++            }
+         }
+-        return labels.distinctBy{Triple(it.text,it.x,it.y)}
++        return labels.distinctBy { Triple(it.text, it.x, it.y) }
+     }
+
+@@ -297,5 +329,5 @@ class PlayerService : AccessibilityService() {
+
+     private fun restoreControlsAfterCapture(token: Long) {
+-        if (activeSession && token == sessionEpoch.get() && teaching == null) {
++        if (activeSession && token == sessionEpoch.get() && teaching == null && preview == null) {
+             val panel = overlay
+             if (panel != null) {
+@@ -400,5 +432,6 @@ class PlayerService : AccessibilityService() {
+                             error("Blank game screenshot. Waiting for visible game content.")
+                         }
+-                        val scale = minOf(1.0, 960.0 / max(crop.width, crop.height))
++                        val longEdge = VisionPolicy.captureEdge(visionSettings.pace)
++                        val scale = minOf(1.0, longEdge.toDouble() / max(crop.width, crop.height))
+                         val small = if (scale < 1.0) {
+                             Bitmap.createScaledBitmap(crop, (crop.width * scale).toInt(), (crop.height * scale).toInt(), true).also {
+@@ -406,6 +439,9 @@ class PlayerService : AccessibilityService() {
+                             }
+                         } else crop
++                        ownedPixels = small
++                        val frame = GameFrame(small, frameBounds, captureStarted, rotation, targetPackage, expectedWindowId, windowCapture)
++                        if (profile?.id != "practice") frame.prepare(gameLabels(frame, checkNotNull(now)))
+                         ownedPixels = null
+-                        deliver(Result.success(GameFrame(small, frameBounds, captureStarted, rotation, targetPackage, expectedWindowId)))
++                        deliver(Result.success(frame))
+                     } catch (error: Throwable) {
+                         ownedPixels?.let { if (!it.isRecycled) it.recycle() }
+@@ -498,4 +534,8 @@ class PlayerService : AccessibilityService() {
+             return
+         }
++        if (!frame.bands.permits(action)) {
++            callback(false, "Touch blocked in the ad area.")
++            return
++        }
+         val projected = action.points.map { point ->
+             Pair(
+@@ -540,4 +580,18 @@ class PlayerService : AccessibilityService() {
+                 return
+             }
++            if (profile?.id != "practice") {
++                val live = runCatching { gameLabels(frame, now) }.getOrNull()
++                val areas = live?.let { VisionPolicy.bands(it) }
++                if (live == null || areas == null || areas != frame.bands || !areas.permits(action)) {
++                    finish(false, "Overlay changed before the gesture. Checking again.")
++                    return
++                }
++                val words = live.filter { areas.visible(it) }
++                if (VisionPolicy.isAd(words) || DecisionGuard.blocked(words.map { it.text }) ||
++                    DecisionGuard.riskyTarget(words, action)) {
++                    finish(false, "An ad or restricted control appeared. Gesture cancelled.")
++                    return
++                }
++            }
+             // Never send touches into the navigation bar or another window covering the target.
+             val region = Region()
+@@ -604,5 +658,5 @@ class PlayerService : AccessibilityService() {
+         }
+         val title = TextView(this).apply {
+-            text = "GAMELEARNER 2.2  ·  drag to move"
++            text = "GAMELEARNER 2.3  ·  drag to move"
+             textSize = 10f; setTextColor(Color.rgb(150, 242, 200))
+             setPadding(dp(6), dp(3), dp(6), dp(4))
+@@ -628,5 +682,8 @@ class PlayerService : AccessibilityService() {
+         feedback.addView(executeButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+         column.addView(feedback)
+-        column.addView(miniButton("Refresh game detection") {
++        val visionRow = LinearLayout(this)
++        visionRow.addView(miniButton("Check vision") { controller.checkVision() },
++            LinearLayout.LayoutParams(0, dp(42), 1f))
++        visionRow.addView(miniButton("Refresh game") {
+             controller.pause("Refreshing Android window detection. Tap the game once.")
+             refreshWindowCache()
+@@ -638,5 +695,6 @@ class PlayerService : AccessibilityService() {
+                 }
+             }, 400)
+-        }, LinearLayout.LayoutParams(-1, dp(36)))
++        }, LinearLayout.LayoutParams(0, dp(42), 1f))
++        column.addView(visionRow)
+         if (profile?.id == "practice") {
+             column.addView(miniButton("Tap test (no screenshot or AI)") { testPracticeTap() },
+@@ -708,4 +766,5 @@ class PlayerService : AccessibilityService() {
+     }
+     fun hideControls() {
++        hideVision()
+         clearDecision()
+         overlay?.let { runCatching { windowsManager.removeView(it) } }
+@@ -713,8 +772,114 @@ class PlayerService : AccessibilityService() {
+     }
+
++    private fun hideVision() {
++        handler.removeCallbacks(closePreview)
++        val panel = preview ?: return
++        preview = null
++        runCatching { windowsManager.removeView(panel) }
++        if (teaching == null) overlay?.visibility = View.VISIBLE
++    }
++
++    /** Paused, local preview. Touching the still image never dispatches a gesture. */
++    internal fun showVision(frame: GameFrame, context: GameContext) {
++        hideVision()
++        if (!activeSession || overlay == null || teaching != null || controller.running ||
++            currentWindow(frame.packageName)?.id != frame.windowId) {
++            frame.bitmap.recycle()
++            setStatus("Reopen the selected game and check vision again.")
++            return
++        }
++        val labels = context.words.filterNot { it.fragment }
++        val possible = (ContextPolicy.candidates(context) + listOfNotNull(
++            if (context.tutorial || context.loading || context.phase == "blocked") null
++            else app.gamelearner.agent.VisionMenu.pick(context.words, context.phase)
++        )).filter { frame.bands.permits(it) && !DecisionGuard.riskyTarget(context.words, it) }
++            .mapNotNull { it.points.firstOrNull() }.distinct()
++        val panel = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(Color.rgb(13, 21, 33))
++            setPadding(dp(12), dp(12), dp(12), dp(12))
++            isClickable = true
++        }
++        fun caption(label: String, accent: Boolean = false) = TextView(this).apply {
++            text = label
++            setTextColor(if (accent) Color.rgb(133, 246, 209) else Color.WHITE)
++            textSize = if (accent) 15f else 12f
++            setPadding(0, dp(3), 0, dp(4))
++        }
++        val source = if (frame.windowCapture) "Game window" else "Display crop"
++        val mode = when {
++            context.phase == "blocked" || DecisionGuard.blocked(context.words.map { it.text }) -> "Restricted screen · no action"
++            context.loading -> "Waiting for the game"
++            context.tutorial -> "Tutorial"
++            else -> "Play paused"
++        }
++        val description = "$source  ·  ${frame.bitmap.width} × ${frame.bitmap.height}" +
++            (if (frame.bands.masked) "  ·  banner excluded" else "") +
++            "\n${labels.count { !it.visualHint }} labels  ·  ${labels.count { it.visualHint }} shapes  ·  ${possible.size} free targets"
++        panel.addView(caption(mode, true))
++        panel.addView(caption(description))
++        panel.addView(VisionView(frame, labels, possible), LinearLayout.LayoutParams(-1, 0, 1f))
++        panel.addView(caption("Blue boxes show labels. Gold marks possible controls. Green rings show free targets before learning checks."))
++        panel.addView(miniButton("Close preview · stay paused") { hideVision() }, LinearLayout.LayoutParams(-1, dp(46)))
++        val params = WindowManager.LayoutParams(
++            frame.bounds.width(), frame.bounds.height(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
++                WindowManager.LayoutParams.FLAG_SECURE, PixelFormat.TRANSLUCENT
++        ).apply { gravity = Gravity.TOP or Gravity.LEFT; x = frame.bounds.left; y = frame.bounds.top }
++        overlay?.visibility = View.INVISIBLE
++        preview = panel
++        runCatching { windowsManager.addView(panel, params) }.onSuccess {
++            setStatus(description + "\nPress Play to resume, or Teach to show a missed move.")
++            handler.postDelayed(closePreview, 45000)
++        }.onFailure {
++            hideVision()
++            if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
++            setStatus("Could not open the vision preview.")
++        }
++    }
++
++    private inner class VisionView(
++        private val frame: GameFrame, private val labels: List<ScreenWord>, private val targets: List<TouchPoint>,
++    ) : View(this@PlayerService) {
++        private val brush = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
++        private val box = RectF()
++        override fun onDraw(canvas: Canvas) {
++            val b = frame.bitmap
++            if (b.isRecycled || width <= 0 || height <= 0) return
++            val scale = minOf(width.toFloat() / b.width, height.toFloat() / b.height)
++            val w = b.width * scale
++            val h = b.height * scale
++            canvas.save()
++            canvas.translate((width - w) / 2, (height - h) / 2)
++            box.set(0f, 0f, w, h)
++            brush.style = Paint.Style.FILL
++            canvas.drawBitmap(b, null, box, brush)
++            brush.style = Paint.Style.STROKE
++            brush.strokeWidth = dp(1).toFloat()
++            for (word in labels) {
++                brush.color = if (word.visualHint || word.nativeClickable || word.outlined)
++                    Color.rgb(255, 201, 88) else Color.rgb(102, 193, 255)
++                val x = w * word.x / 100; val y = h * word.y / 100
++                val rx = w * word.width.coerceAtLeast(2) / 200
++                val ry = h * word.h.coerceAtLeast(2) / 200
++                box.set(x - rx, y - ry, x + rx, y + ry)
++                canvas.drawRoundRect(box, 4f, 4f, brush)
++            }
++            brush.color = Color.rgb(82, 255, 157)
++            brush.strokeWidth = dp(2).toFloat()
++            for (target in targets) canvas.drawCircle(w * target.x, h * target.y, dp(8).toFloat(), brush)
++            canvas.restore()
++        }
++        override fun onDetachedFromWindow() {
++            super.onDetachedFromWindow()
++            if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
++        }
++    }
++
+     fun showTeaching(frame: GameFrame, callback: (GameAction) -> Unit) {
+         removeTeaching()
+         if (!activeSession || overlay == null || profile?.packageName != frame.packageName ||
+             !isTargetForeground(frame.packageName)) {
++            frame.bitmap.recycle()
+             setStatus("Open the selected game before teaching a move.")
+             return
+@@ -726,6 +891,8 @@ class PlayerService : AccessibilityService() {
+             if (teaching !== view) return@TeachView
+             removeTeaching()
+-            if (!activeSession || token != sessionEpoch.get()) return@TeachView
+-            if (action != null) callback(action) else setStatus("Teaching cancelled.")
++            if (!activeSession || token != sessionEpoch.get() || action == null) {
++                frame.bitmap.recycle()
++                if (activeSession && token == sessionEpoch.get()) setStatus("Teaching cancelled.")
++            } else callback(action)
+         }
+         teaching = view
+diff --git a/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt b/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt
+index 8584532..fbbbed7 100644
+--- a/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt
++++ b/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt
+@@ -25,4 +25,6 @@ object AgentPrompt {
+         Follow an on-screen tutorial before ordinary gameplay. OCR positions are percentages
+         of image width/height; divide by 100 for action coordinates. A label is not necessarily a button.
++        Possible controls and button shapes are hints. Verify each in the screenshot.
++        Ignore banners. Pause on sponsored screens or install prompts.
+         Wait if loading. For continuous goals, a win screen is not done: tap a clearly free Next/Continue; after defeat select clearly free Retry/Restart; on home choose free Play/Start. Never tap an ad or paid continue. done only for an explicitly finite goal.
+         Retrieved examples and strategy context may be wrong; check current visible controls.
+@@ -67,4 +69,11 @@ object AgentPrompt {
+             context.put(field,bounded(context.optString(field),160,210))
+         }
++        // Long names and OCR containing many JSON escape sequences can fill the
++        // budget even with shortened history. Preserve complete, parseable JSON.
++        if (instructions.length + 1 + context.toString().length > MAX_PROMPT_CHARS) {
++            context.put("current_screen_text_percent_xy", bounded(currentScreenText, 900, 1000))
++            context.put("recent_attempts_on_this_screen", bounded(trialHistory, 180, 220))
++            context.put("goal", bounded(goal, 380, 460))
++        }
+         // Keep the nearest human-rejected example ahead of additional successes.
+         val negative = memories.firstOrNull { it.bad > 0 } ?: memories.firstOrNull { it.autoBad > it.autoGood }
+diff --git a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt b/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
+index bf13a2f..9a19275 100644
+--- a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
+@@ -7,7 +7,9 @@ internal data class GameContext(val words: List<ScreenWord>, val instructions: L
+     val cues = instructions.map { FreeMenuPolicy.normalize(it.text) }.distinct()
+     val cueKey = cues.sorted().joinToString("|")
+-    fun promptText(): String = (instructions + words.filterNot { it.fragment }.sortedByDescending { it.nativeClickable }).distinctBy {
++    fun promptText(): String = (instructions + words.filterNot { it.fragment }.sortedByDescending {
++        when { it.nativeClickable -> 3; it.outlined -> 2; it.visualHint -> 1; else -> 0 }
++    }).distinctBy {
+         Triple(FreeMenuPolicy.normalize(it.text), it.x/3, it.y/3)
+-    }.take(26).joinToString("; ") { "${it.text.take(125)} @${it.x},${it.y}${if(it.nativeClickable) " [button]" else ""}" }.take(1250)
++    }.take(26).joinToString("; ") { "${it.text.take(125)} @${it.x},${it.y}${when { it.nativeClickable -> " [button]"; it.outlined -> " [button shape]"; else -> "" }}" }.take(1250)
+ }
+
+@@ -60,4 +62,5 @@ internal object ContextPolicy {
+     fun inspect(words: List<ScreenWord>): GameContext {
+         val clean = words.filter { it.text.isNotBlank() && it.x in 0..100 && it.y in 0..100 }
++        if (VisionPolicy.isAd(clean)) return GameContext(clean, emptyList(), false, false, "blocked")
+         val normalized=clean.map { FreeMenuPolicy.normalize(it.text) }
+         val instructions=clean.filterNot { it.fragment }.filter { w ->
+@@ -87,5 +90,8 @@ internal object ContextPolicy {
+             val explicit=n in continuePhrases
+             if (directed && n !in named && !explicit) return@mapNotNull null
+-            val valid=explicit || n in named || (c.tutorial && n in tutorialLabels) ||
++            // Permit a short list of free start labels on isolated, visible button shapes.
++            val startControl = w.outlined && c.phase == "unknown" &&
++                n in setOf("play", "start", "start level", "play level", "resume game")
++            val valid=startControl || explicit || n in named || (c.tutorial && n in tutorialLabels) ||
+                 (c.phase in setOf("win","loss","menu","paused") && FreeMenuPolicy.accepts(c.phase,n) && n in safeLabels) ||
+                 (w.nativeClickable && n in safeLabels && n !in setOf("ok","okay","got it","understood"))
+@@ -110,4 +116,16 @@ internal object ContextPolicy {
+     }
+
++    /** Only replay a human-confirmed example when the current cue asks for that gesture. */
++    fun taughtTutorial(c: GameContext, memories: List<Recall>, prior: SceneHistory, key: String,
++                       rejected: (GameAction) -> Boolean): GameAction? {
++        if (!c.tutorial) return null
++        val eligible = memories.filter {
++            prior.history(it.action) == MoveHistory.TAUGHT && !rejected(it.action)
++        }
++        val move = prior.recall(eligible, key, 0, false)?.action ?: return null
++        return move.copy(confidence = .99, reason = "Recalled your confirmed tutorial move.",
++            stateSummary = "Tutorial with matching gesture").takeIf { novel(it, c, true) }
++    }
++
+     fun discoveryHint(stalled:Int):String = when(stalled.coerceAtLeast(0)%4){
+         0 -> "Find the current objective and a visible control. Test one useful action."
+@@ -146,5 +164,5 @@ internal class ContextTrials {
+     fun observe(key:String,c:GameContext):Int {
+         val distance=VisualKey.distance(screen,key)
+-        val similar=distance<.012 || distance<.045 && c.cueKey.isNotBlank() && c.cueKey==cues
++        val similar=c.cueKey == cues && (distance < .012 || distance < .045 && cues.isNotBlank())
+         same=if(similar)(same+1).coerceAtMost(100) else 0
+         screen=key;cues=c.cueKey
+@@ -152,6 +170,7 @@ internal class ContextTrials {
+     }
+     private fun matching(t:Trial,key:String,c:GameContext):Boolean =
+-        VisualKey.distance(t.key,key)<.014 && VisualKey.targetDistance(t.key,key,t.action)<.05 ||
+-            t.cues.isNotBlank() && t.cues==c.cueKey && VisualKey.targetDistance(t.key,key,t.action)<.05
++        (t.cues.isBlank() || c.cueKey.isBlank() || t.cues == c.cueKey) &&
++            (VisualKey.distance(t.key,key)<.014 || t.cues.isNotBlank() && t.cues==c.cueKey) &&
++            VisualKey.targetDistance(t.key,key,t.action)<.05
+     fun avoided(key:String,c:GameContext,action:GameAction):Boolean {
+         val matches=recent.filter{matching(it,key,c) && AdaptivePolicy.sameAction(it.action,action)}
+diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+index d66f953..c85dc4e 100644
+--- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
++++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+@@ -53,5 +53,5 @@ class PlayController(private val service: PlayerService) {
+     private var idleKey="";private var idleStreak=0
+
+-    private data class Transition(val id: Long, val key: String, val source: String, val action: GameAction, val sentAt: Long, val attempt: String)
++    private data class Transition(val id: Long, val key: String, val source: String, val action: GameAction, val sentAt: Long, val attempt: String, val before: GameContext)
+
+     fun configure(selected: GameProfile, requestedGoal: String) {
+@@ -223,5 +223,4 @@ class PlayController(private val service: PlayerService) {
+         val stepNumber = steps
+         val discoveryEnabled=settings.discoverControls && learningEnabled && game.id!="practice"
+-        val nativeLabels=if(game.id=="practice")emptyList() else runCatching{service.gameLabels(frame)}.getOrDefault(emptyList())
+         worker.execute {
+             var handedOff = false
+@@ -239,10 +238,39 @@ class PlayController(private val service: PlayerService) {
+                     }
+                 }
++                val context = if (game.id == "practice") ContextPolicy.inspect(emptyList())
++                    else screenReader.read(frame, settings.pace == 2)
++                if (!isCurrent(token)) return@execute
++                val words = context.words
++                val menuPhase = context.phase
++                val restricted = menuPhase == "blocked" || DecisionGuard.blocked(words.map { it.text })
++                if (restricted || context.loading) {
++                    // Never score interrupted observations or feed their text to the model.
++                    resolve("unknown")
++                    if (restricted) {
++                        main.post {
++                            if (isCurrent(token)) pause("Ad, purchase or restricted screen. Dismiss it manually, then press Play.")
++                        }
++                    } else {
++                        main.post {
++                            if (isCurrent(token)) {
++                                service.setStatus("Waiting for the game to finish loading.")
++                                main.postDelayed({ if (isCurrent(token)) observe(token) }, 1200)
++                            }
++                        }
++                    }
++                    return@execute
++                }
++                lastContext = context
+                 val signature = ScreenFeatures.fromBitmap(frame.bitmap)
+                 val key = ScreenFeatures.visualKey(frame.bitmap)
+-                val changed = previous != null && VisualKey.distance(previous.key, key) > .003
++                val changed = previous != null && (VisualKey.distance(previous.key, key) > .003 ||
++                    VisualKey.targetDistance(previous.key, key, previous.action) > .025)
++                val textChanged = previous != null && VisionPolicy.labelsChanged(previous.before, context)
+                 val dynamic = game.dynamic
++                if (previous != null && game.id != "practice" && previous.source != "yarn") {
++                    VisionPolicy.outcome(previous.before, context)?.let { resolve(it) }
++                }
+                 // A no-op is useful negative evidence for puzzles, but not for dynamic combat.
+-                if (previous != null && !changed && (!dynamic || previous.source=="tutorial" || previous.action.stateSummary.startsWith("CTX|")) &&
++                if (previous != null && !resolved && !changed && !textChanged && (!dynamic || previous.source=="tutorial" || previous.action.stateSummary.startsWith("CTX|")) &&
+                     (game.packageName != "com.combo.yarnflow" || previous.source in setOf("tutorial","discovery"))) {
+                     if(age<1600L){
+@@ -256,14 +284,9 @@ class PlayController(private val service: PlayerService) {
+                 val prior = history.onScreen(memories, key)
+                 val yarnGame = game.packageName == "com.combo.yarnflow" && requestedGoal == game.defaultGoal
+-                val words = if (game.id == "practice") emptyList() else
+-                    (nativeLabels+screenReader.read(frame.bitmap,key)).distinctBy{Triple(it.text,it.x/2,it.y/2)}
+-                if (!isCurrent(token)) return@execute
+-                val context=ContextPolicy.inspect(words)
+-                lastContext=context
+                 val stalled=trials.observe(key,context)
+-                val menuPhase=context.phase
+                 if(discoveryEnabled && context.tutorial)runCatching{tutorialMemory.observe(game.packageName,context)}
+                 val tutorial = discoveryEnabled && context.tutorial
+-                fun rejectedMove(a: GameAction) = prior.history(a) == MoveHistory.AVOID ||
++                fun rejectedMove(a: GameAction) = !frame.bands.permits(a) ||
++                    prior.history(a) == MoveHistory.AVOID ||
+                     AdaptivePolicy.rejected(a, memories, key) ||
+                     (!dynamic && repeatGuard.blocked(key,a)) ||
+@@ -272,5 +295,7 @@ class PlayController(private val service: PlayerService) {
+                 val safeContext = if (contextMoves.isEmpty() || trials.exhausted(key, context)) null
+                     else prior.prefer(contextMoves.filterNot(::rejectedMove))
+-                val menuMove = if (tutorial) null else screenReader.menu(words, menuPhase)?.takeUnless(::rejectedMove)
++                val taught = if (tutorial && safeContext == null && !trials.exhausted(key, context))
++                    ContextPolicy.taughtTutorial(context, memories, prior, key, ::rejectedMove) else null
++                val menuMove = if (tutorial) null else VisionMenu.pick(words, menuPhase)?.takeUnless(::rejectedMove)
+                 val known = if (yarnGame || tutorial || menuPhase != "unknown" || discoveryEnabled && stalled >= 2) null
+                     else prior.recall(memories.filterNot { rejectedMove(it.action) }, key, stepNumber,
+@@ -288,10 +313,4 @@ class PlayController(private val service: PlayerService) {
+                     source = "practice"
+                     if (previous != null && changed) resolve("progress")
+-                } else if (DecisionGuard.blocked(words.map{it.text}) || menuPhase=="blocked") {
+-                    action=GameAction("pause",confidence=1.0,reason="Payment, account, ad or restricted screen. Dismiss it manually.")
+-                    source="guard"
+-                } else if (context.loading) {
+-                    action=GameAction("wait",durationMs=1000,confidence=1.0,reason="Visible loading or connecting screen")
+-                    source="discovery"
+                 } else if (safeContext!=null && (context.tutorial || menuMove==null && menuPhase!="unknown" || !yarnGame && known==null && requestedGoal==game.defaultGoal)) {
+                     action=safeContext
+@@ -299,4 +318,7 @@ class PlayController(private val service: PlayerService) {
+                     SessionMonitor.phase(menuPhase)
+                     if(previous!=null && menuPhase in setOf("win","loss"))resolve(if(menuPhase=="win")"progress" else "failure")
++                } else if (taught != null) {
++                    action = taught
++                    source = "tutorial"
+                 } else if (tutorial && trials.exhausted(key, context)) {
+                     action = GameAction("wait", durationMs = 1400, confidence = 1.0,
+@@ -316,5 +338,5 @@ class PlayController(private val service: PlayerService) {
+                                 initializeModel(game)
+                                 if(!isCurrent(token))throw CancellationException()
+-                                YarnVision.observe(model,frame,words,EvolutionPolicy.edge(settings.pace,false))
++                                YarnVision.observe(model,frame,words,VisionPolicy.modelEdge(settings.pace, false, stalled >= 2))
+                             }
+                         }
+@@ -347,5 +369,5 @@ class PlayController(private val service: PlayerService) {
+                         else if(age>=15000L)resolve("unknown")
+                     }
+-                    val menu = menuMove ?: screenReader.menu(words, observed.phase)?.takeUnless(::rejectedMove)
++                    val menu = menuMove ?: VisionMenu.pick(words, observed.phase)?.takeUnless(::rejectedMove)
+                     if (observed.phase == "blocked") {
+                         action = GameAction("pause", confidence=1.0, reason="Ad, shop, or purchase screen; manual dismissal required.")
+@@ -400,5 +422,5 @@ class PlayController(private val service: PlayerService) {
+                 } else {
+                     if (!settings.hasGameModel(game.packageName)) {
+-                        main.post { if (isCurrent(token)) pause("No model or matching learned action. Download a local vision model.") }
++                        main.post { if (isCurrent(token)) pause("No matching move yet. Use Check vision, Teach a move or download a local vision model.") }
+                         return@execute
+                     }
+@@ -414,5 +436,6 @@ class PlayController(private val service: PlayerService) {
+                     val prompt = AgentPrompt.build(game, requestedGoal, memories, previousDescription,
+                         (hint+guidance+motion).take(450),context.promptText(),rememberedClues,trials.summary(key,context),discovering)
+-                    val jpeg = frame.jpeg(if(tutorial || stalled>=2) 1024 else EvolutionPolicy.edge(settings.pace,dynamic))
++                    val jpeg = frame.jpeg(VisionPolicy.modelEdge(settings.pace, dynamic,
++                        tutorial || stalled >= 2 || words.none { !it.fragment && !it.visualHint }))
+                     // Use the shorter, unconstrained prompt first; fall back to grammar on malformed JSON.
+                     val began=SystemClock.elapsedRealtime()
+@@ -552,6 +575,6 @@ class PlayController(private val service: PlayerService) {
+         if (!isCurrent(token)) { frame.bitmap.recycle(); return }
+         service.clearDecision()
+-        // Fast-path only for recently captured, visually matched learned moves or the diagnostic.
+-        if ((source == "memory" || source == "practice") && SystemClock.elapsedRealtime() - frame.capturedAt < 650) {
++        // Recheck live controls even for learned moves. An ad can arrive after capture.
++        if (source == "practice" && SystemClock.elapsedRealtime() - frame.capturedAt < 650) {
+             dispatch(token, game, frame, signature, key, action, source); return
+         }
+@@ -562,6 +585,10 @@ class PlayController(private val service: PlayerService) {
+                     try {
+                         if (!isCurrent(token)) { current.bitmap.recycle(); return@execute }
+-                        val stable = current.windowId == frame.windowId && current.rotation == frame.rotation && current.bounds == frame.bounds &&
++                        val fresh = if (game.id == "practice") lastContext else screenReader.read(current, settings.pace == 2)
++                        val stable = current.windowId == frame.windowId && current.rotation == frame.rotation &&
++                            current.bounds == frame.bounds && current.bands == frame.bands && current.bands.permits(action) &&
++                            VisionPolicy.recheck(lastContext, fresh, action) &&
+                             SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.dynamic)
++                        if (stable && isCurrent(token)) lastContext = fresh
+                         val currentSignature = ScreenFeatures.fromBitmap(current.bitmap)
+                         val currentKey = ScreenFeatures.visualKey(current.bitmap)
+@@ -597,5 +624,5 @@ class PlayController(private val service: PlayerService) {
+             steps++
+             idleKey="";idleStreak=0
+-            val recalled=source=="memory" || (source=="yarn" && action.reason.contains("learned +") && !action.reason.contains("learned +0/-0"))
++            val recalled=source=="memory" || (source=="tutorial" && action.reason == "Recalled your confirmed tutorial move.") || (source=="yarn" && action.reason.contains("learned +") && !action.reason.contains("learned +0/-0"))
+             if(recalled)recalledSteps++
+             SessionMonitor.move(recalled)
+@@ -606,5 +633,6 @@ class PlayController(private val service: PlayerService) {
+                     yarnScanner.clear()
+                     repeatGuard.record(key,action)
+-                    if(settings.discoverControls && game.id!="practice")trials.record(key,lastContext,action)
++                    val before = lastContext
++                    if(settings.discoverControls && game.id!="practice")trials.record(key,before,action)
+                     val id = memory.record(game.packageName, memoryGoal(game, actionGoal), signature, action, source, key)
+                     val attempt=if(activeLabSession.isNotBlank())LearningLab.newId() else ""
+@@ -613,5 +641,5 @@ class PlayController(private val service: PlayerService) {
+                         if (!isCurrent(token)) return@post
+                         lastRecordId = id
+-                        transition = Transition(id, key, source, action, SystemClock.elapsedRealtime(),attempt)
++                        transition = Transition(id, key, source, action, SystemClock.elapsedRealtime(), attempt, before)
+                         main.postDelayed({ if (isCurrent(token)) observe(token) }, RecoveryPace.afterMove(settings.pace,source,game.dynamic))
+                     }
+@@ -623,45 +651,92 @@ class PlayController(private val service: PlayerService) {
+     }
+
+-    fun teach() {
++    /** Inspections use the same capture and recognition path as play, without recording a move. */
++    fun checkVision() = inspectPaused(preview = true)
++
++    fun teach() = inspectPaused(preview = false)
++
++    private fun inspectPaused(preview: Boolean) {
+         val game = profile ?: return
+-        pause("Show one move. Tap, hold, or swipe on the captured game.")
+-        val teachingToken = epoch.get()
+-        val teachingGoal = goal
++        pause(if (preview) "Checking vision · no touches" else "Checking the screen before teaching")
++        val token = epoch.get()
++        val scope = memoryGoal(game, goal)
+         service.capture(game.packageName) { result ->
+-            if (epoch.get() != teachingToken) { result.getOrNull()?.bitmap?.recycle(); return@capture }
+-            result.fold(onSuccess = { frame ->
+-                service.showTeaching(frame) { action ->
+-                    if (epoch.get() != teachingToken) return@showTeaching
+-                    val signature = ScreenFeatures.fromBitmap(frame.bitmap)
+-                    val key = ScreenFeatures.visualKey(frame.bitmap)
+-                    worker.execute {
+-                        if (epoch.get() != teachingToken) return@execute
+-                        val id = memory.record(game.packageName, memoryGoal(game, teachingGoal), signature, action, "demonstration", key)
+-                        main.post {
+-                            if (epoch.get() != teachingToken) return@post
+-                            lastRecordId = id
+-                            service.capture(game.packageName) { fresh ->
+-                                if (epoch.get() != teachingToken) { fresh.getOrNull()?.bitmap?.recycle(); return@capture }
+-                                fresh.fold(onSuccess = { current ->
+-                                    worker.execute {
+-                                        val stable = current.windowId == frame.windowId && current.rotation == frame.rotation && current.bounds == frame.bounds &&
+-                                            SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.dynamic)
+-                                        frame.bitmap.recycle()
+-                                        main.post {
+-                                            if (epoch.get() != teachingToken) { current.bitmap.recycle(); return@post }
+-                                            if (!stable) { current.bitmap.recycle(); service.setStatus("Move remembered; game changed. Press Play.") }
+-                                            else service.performGameAction(game.packageName, current, action,
+-                                                stillAllowed = { epoch.get() == teachingToken }) { ok, message ->
+-                                                current.bitmap.recycle()
+-                                                if (epoch.get() == teachingToken) service.setStatus(if (ok) "Move remembered and executed. Press Play." else "Move remembered; not executed: $message")
+-                                            }
+-                                        }
++            val frame = result.getOrElse {
++                if (epoch.get() == token) service.setStatus("Capture failed · ${explain(it)}")
++                return@capture
++            }
++            if (epoch.get() != token) { frame.bitmap.recycle(); return@capture }
++            worker.execute {
++                val context = try { screenReader.read(frame, settings.pace == 2) }
++                catch (error: Throwable) {
++                    frame.bitmap.recycle()
++                    main.post { if (epoch.get() == token) service.setStatus("Vision failed · ${explain(error)}") }
++                    return@execute
++                }
++                main.post {
++                    if (epoch.get() != token) { frame.bitmap.recycle(); return@post }
++                    if (preview) {
++                        service.showVision(frame, context)
++                    } else if (context.phase == "blocked" || context.loading || DecisionGuard.blocked(context.words.map { it.text })) {
++                        frame.bitmap.recycle()
++                        service.setStatus("Wait for gameplay and dismiss any ads before teaching.")
++                    } else {
++                        service.showTeaching(frame) { action ->
++                            if (epoch.get() != token || !frame.bands.permits(action) ||
++                                DecisionGuard.riskyTarget(context.words, action)) {
++                                frame.bitmap.recycle()
++                                if (epoch.get() == token) service.setStatus("That move overlaps a restricted control.")
++                            } else verifyTeaching(token, frame, context, scope, action)
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    private fun verifyTeaching(token: Long, frame: GameFrame, before: GameContext, scope: String, action: GameAction) {
++        service.capture(frame.packageName) { result ->
++            val current = result.getOrElse {
++                frame.bitmap.recycle()
++                if (epoch.get() == token) service.setStatus("Could not recheck the demonstration.")
++                return@capture
++            }
++            if (epoch.get() != token) { frame.bitmap.recycle(); current.bitmap.recycle(); return@capture }
++            val dynamic = profile?.dynamic == true
++            worker.execute {
++                try {
++                    val fresh = screenReader.read(current, settings.pace == 2)
++                    val stable = current.windowId == frame.windowId && current.rotation == frame.rotation &&
++                        current.bounds == frame.bounds && current.bands == frame.bands &&
++                        VisionPolicy.recheck(before, fresh, action) &&
++                        SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = dynamic)
++                    val signature = ScreenFeatures.fromBitmap(current.bitmap)
++                    val key = ScreenFeatures.visualKey(current.bitmap)
++                    main.post {
++                        if (epoch.get() != token || !stable) {
++                            current.bitmap.recycle()
++                            if (epoch.get() == token) service.setStatus("Screen changed. Teach the move again.")
++                            return@post
++                        }
++                        service.performGameAction(current.packageName, current, action, stillAllowed = { epoch.get() == token }) { ok, message ->
++                            current.bitmap.recycle()
++                            if (epoch.get() != token) return@performGameAction
++                            if (!ok) { service.setStatus("Move not saved · $message"); return@performGameAction }
++                            worker.execute {
++                                val saved = runCatching { memory.record(current.packageName, scope, signature, action, "demonstration", key) }
++                                main.post {
++                                    if (epoch.get() == token) {
++                                        saved.onSuccess { lastRecordId = it; service.setStatus("Move taught and executed. Press Play.") }
++                                            .onFailure { service.setStatus("Move executed but could not be saved.") }
+                                     }
+-                                }, onFailure = { frame.bitmap.recycle(); service.setStatus("Move remembered; screen recheck failed.") })
++                                }
+                             }
+                         }
+                     }
+-                }
+-            }, onFailure = { service.setStatus("Could not teach: ${explain(it)}") })
++                } catch (error: Throwable) {
++                    current.bitmap.recycle()
++                    main.post { if (epoch.get() == token) service.setStatus("Could not check that move · ${explain(error)}") }
++                } finally { frame.bitmap.recycle() }
++            }
+         }
+     }
+diff --git a/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
+new file mode 100644
+index 0000000..cd20f06
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
+@@ -0,0 +1,156 @@
++package app.gamelearner.agent
++
++import kotlin.math.abs
++import kotlin.math.roundToInt
++
++/** Keep all points in full-window percentages, including when an edge is hidden. */
++internal data class BannerBands(val top: Int = 0, val bottom: Int = 100, val blocked: Boolean = false) {
++    fun allows(y: Float): Boolean = !blocked && (top == 0 || y > top + 1) &&
++        (bottom == 100 || y < bottom - 1)
++    fun permits(action: GameAction) = !blocked && action.points.all { allows(it.y * 100f) }
++    fun visible(word: ScreenWord) = !word.adSurface && allows(word.y.toFloat())
++    val masked get() = top > 0 || bottom < 100
++}
++
++internal object VisionPolicy {
++    fun captureEdge(pace: Int) = when (pace) { 1 -> 1280; 2 -> 1920; else -> 1600 }
++    fun modelEdge(pace: Int, dynamic: Boolean, detailed: Boolean) = when {
++        detailed || pace == 2 -> 1280
++        pace == 1 -> 768
++        dynamic -> 896
++        else -> 1024
++    }
++
++    private val adClass = Regex("""(?:^|[.$])(?:adview|admanagerview|admanageradview|maxadview|banneradview|nativeadview|adbanner|adlayout)$""")
++    fun adContainer(name: String): Boolean = adClass.containsMatchIn(name.lowercase())
++
++    // Only an identified, bounded ad view can suppress part of the picture.
++    // An ordinary WebView, status bar or in-game HUD is never a crop instruction.
++    fun bands(labels: List<ScreenWord>): BannerBands {
++        var top = 0
++        var bottom = 100
++        for (ad in labels.filter { it.adSurface }) {
++            val from = ad.y - (ad.h + 1) / 2
++            val to = ad.y + (ad.h + 1) / 2
++            if (ad.h !in 1..18 || ad.width < 30) return BannerBands(blocked = true)
++            when {
++                from <= 5 && to <= 21 -> top = maxOf(top, to + 1)
++                to >= 95 && from >= 79 -> bottom = minOf(bottom, from - 1)
++                else -> return BannerBands(blocked = true)
++            }
++        }
++        return BannerBands(top, bottom, top + 100 - bottom > 32)
++    }
++
++    private val adScreen = Regex("""\b(advertisement|sponsored|skip (this )?ad|ad choices|adchoices|ad ends in|install now|download now|get it on google play|playable ad|close ad|visit advertiser)\b""")
++    fun isAd(words: List<ScreenWord>): Boolean = words.any {
++        it.adSurface || adScreen.containsMatchIn(FreeMenuPolicy.normalize(it.text))
++    }
++
++    fun merge(native: List<ScreenWord>, ocr: List<ScreenWord>, bands: BannerBands): List<ScreenWord> {
++        val all = native + ocr
++        return all.filter { bands.visible(it) }
++            .sortedBy { when { it.nativeClickable -> 0; !it.fragment -> 1; else -> 2 } }
++            .distinctBy { Triple(it.text.trim().lowercase(), it.x / 2, it.y / 2) }
++    }
++
++    // An OCR line can be a caption. Only a compact, separate control centered
++    // on a known free label supplies extra support for a menu action.
++    fun supports(word: ScreenWord, boxes: List<ScreenWord>): Boolean {
++        if (word.fragment || word.h !in 1..10 || word.width !in 1..65) return false
++        return boxes.any { box ->
++            box.h >= word.h + 1 && box.width >= word.width + 2 &&
++                abs(box.x - word.x) <= minOf(4, box.width / 5) &&
++                abs(box.y - word.y) <= minOf(2, box.h / 4)
++        }
++    }
++
++    private val step = Regex("""^(?:tutorial )?step (\d{1,3}) (?:of )?(\d{1,3})$""")
++    private val level = Regex("""^level (\d{1,5})$""")
++    private fun counter(c: GameContext): Pair<Int, Int>? = c.words.filterNot { it.fragment }.mapNotNull {
++        val n = FreeMenuPolicy.normalize(it.text)
++        step.matchEntire(n)?.let { m ->
++            val i = m.groupValues[1].toInt()
++            val total = m.groupValues[2].toInt()
++            if (i in 1..total) i to total else null
++        } ?: level.matchEntire(n)?.let { m -> m.groupValues[1].toInt() to -1 }
++    }.distinct().singleOrNull()
++
++    /** Never infer progress from animation or a newly visible button alone. */
++    fun outcome(before: GameContext, after: GameContext): String? {
++        if (after.loading || before.loading || before.phase == "blocked" || after.phase == "blocked" ||
++            DecisionGuard.blocked(after.words.map { it.text }) || isAd(after.words)) return "unknown"
++        if (after.phase in setOf("win", "loss")) {
++            if (before.phase in setOf("win", "loss")) return "unknown"
++            return if (after.phase == "win") "progress" else "failure"
++        }
++        if (before.phase != "unknown" || after.phase != "unknown") return null
++        val a = counter(before) ?: return null
++        val b = counter(after) ?: return null
++        return if (a.first > 0 && b.second == a.second && b.first == a.first + 1) "progress" else null
++    }
++
++    fun labelsChanged(before: GameContext, after: GameContext): Boolean {
++        fun evidence(c: GameContext) = c.words.filterNot { it.fragment || it.visualHint }
++            .map { FreeMenuPolicy.normalize(it.text) }.filter { it.isNotEmpty() }.toSet()
++        return before.phase != after.phase || evidence(before) != evidence(after)
++    }
++
++    // The clean screen must still support a chosen label immediately before a touch.
++    fun recheck(before: GameContext, after: GameContext, action: GameAction): Boolean {
++        if (after.loading || after.phase == "blocked" || isAd(after.words) ||
++            DecisionGuard.blocked(after.words.map { it.text }) || DecisionGuard.riskyTarget(after.words, action)) return false
++        if (before.phase != after.phase || before.cueKey != after.cueKey) return false
++        if (action.kind != "tap" && action.kind != "hold") return true
++        val p = action.points.firstOrNull() ?: return false
++        fun labelsAt(c: GameContext) = c.words.filter { w ->
++            !w.fragment && !w.visualHint && abs(w.x - 100f * p.x) <= 3 && abs(w.y - 100f * p.y) <= 3
++        }.map { FreeMenuPolicy.normalize(it.text) }.filter { it.isNotBlank() }.toSet()
++        val original = labelsAt(before)
++        return original.isEmpty() || labelsAt(after).any { it in original }
++    }
++}
++
++/** Color regions propose control locations for the model. They never authorize a touch. */
++internal object ControlRegions {
++    fun find(rgb: IntArray, width: Int, height: Int): List<ScreenWord> {
++        if (width !in 16..256 || height !in 16..256 || rgb.size != width * height) return emptyList()
++        val seen = BooleanArray(rgb.size)
++        val queue = IntArray(rgb.size)
++        val boxes = mutableListOf<ScreenWord>()
++        fun percent(n: Int, span: Int) = (100f * n / span).roundToInt()
++        for (start in rgb.indices) {
++            if (seen[start]) continue
++            val seed = rgb[start]
++            if (PuzzleColors.saturation(seed) < .35 || maxOf(seed shr 16 and 255, seed shr 8 and 255, seed and 255) < 112) continue
++            var left = width; var right = 0; var top = height; var bottom = 0
++            var at = 0; var tail = 0
++            fun add(i: Int) {
++                if (seen[i] || PuzzleColors.distance(seed, rgb[i]) > 84) return
++                seen[i] = true
++                queue[tail++] = i
++            }
++            add(start)
++            while (at < tail) {
++                val i = queue[at++]
++                val x = i % width; val y = i / width
++                left = minOf(left, x); right = maxOf(right, x)
++                top = minOf(top, y); bottom = maxOf(bottom, y)
++                if (x > 0) add(i - 1)
++                if (x + 1 < width) add(i + 1)
++                if (y > 0) add(i - width)
++                if (y + 1 < height) add(i + width)
++            }
++            val w = right - left + 1; val h = bottom - top + 1
++            if (left == 0 || right == width - 1 || top == 0 || bottom == height - 1 ||
++                w < 4 || h < 3 || tail < 20 || tail * 100 < w * h * 56 || w.toFloat() / h !in .65f..6f) continue
++            val pw = percent(w, width); val ph = percent(h, height)
++            if (pw !in 4..68 || ph !in 3..21) continue
++            boxes += ScreenWord("Possible control", percent(left + right + 1, width * 2),
++                percent(top + bottom + 1, height * 2), ph, width = pw, visualHint = true)
++            // A board full of colored tiles is poor evidence of individual buttons.
++            if (boxes.size > 16) return emptyList()
++        }
++        return boxes
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/agent/YarnVision.kt b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
+index 8dba5c0..a390f7f 100644
+--- a/app/src/main/java/app/gamelearner/agent/YarnVision.kt
++++ b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
+@@ -18,4 +18,8 @@ internal data class ScreenWord(
+     // Keep OCR tokens for price guards and spool counts, never as standalone controls.
+     val fragment: Boolean = false,
++    val width: Int = 0,
++    val adSurface: Boolean = false,
++    val visualHint: Boolean = false,
++    val outlined: Boolean = false,
+ )
+
+@@ -24,20 +28,43 @@ internal class ScreenReader : AutoCloseable {
+     private val reader by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+     private var initialized = false
+-    private var ocrKey=""
+-    private var ocrAt=0L
+-    private var ocrWords: List<ScreenWord> = emptyList()
+-    fun read(bitmap: Bitmap, key: String = ""): List<ScreenWord> {
+-        val now=android.os.SystemClock.elapsedRealtime()
+-        if(key.isNotBlank() && key==ocrKey && now-ocrAt<1800L && ocrWords.isNotEmpty())return ocrWords
+-        val words=readFresh(bitmap)
+-        ocrKey=key;ocrAt=now;ocrWords=words
+-        return words
++    /** Read this frame. A coarse memory key is not proof that a tiny label stayed put. */
++    fun read(frame: GameFrame, careful: Boolean = false): GameContext {
++        val bitmap = frame.bitmap
++        if (frame.bands.blocked) return GameContext(emptyList(), emptyList(), false, false, "blocked")
++        val first = readFresh(bitmap, false)
++        val sparse = first.count { !it.fragment } < 3 && frame.labels.none { it.nativeClickable }
++        val ocr = if (careful || sparse) first + readFresh(bitmap, true) else first
++        val labels = VisionPolicy.merge(frame.labels, ocr, frame.bands)
++        if (VisionPolicy.isAd(labels)) return GameContext(labels, emptyList(), false, false, "blocked")
++        val scale = 192.0 / maxOf(bitmap.width, bitmap.height)
++        val w = (bitmap.width * scale).roundToInt().coerceAtLeast(16)
++        val h = (bitmap.height * scale).roundToInt().coerceAtLeast(16)
++        val resized = Bitmap.createScaledBitmap(bitmap, w, h, true)
++        val pixels = IntArray(w * h)
++        try { resized.getPixels(pixels, 0, w, 0, 0, w, h) }
++        finally { if (resized !== bitmap) resized.recycle() }
++        val boxes = ControlRegions.find(pixels, w, h).filter { frame.bands.visible(it) }
++        val enriched = labels.map { word ->
++            if (!word.nativeClickable && VisionPolicy.supports(word, boxes)) word.copy(outlined = true) else word
++        }
++        val icons = boxes.filterNot { box -> enriched.any { !it.fragment &&
++            abs(it.x - box.x) <= box.width / 2 && abs(it.y - box.y) <= box.h / 2 } }
++        return ContextPolicy.inspect(enriched + icons)
+     }
+-    private fun readFresh(bitmap: Bitmap): List<ScreenWord> = try {
++
++    private fun readFresh(bitmap: Bitmap, contrast: Boolean): List<ScreenWord> {
+         initialized = true
+-        // Tasks.await is called only on the controller worker. Do not retain the bitmap.
+-        // The native OCR task can outlive a timeout. Give it independent ownership.
+-        val input = bitmap.copy(Bitmap.Config.ARGB_8888, false)
++        // The recognizer may outlive a timeout. Each request owns its temporary input.
++        val input = if (!contrast) bitmap.copy(Bitmap.Config.ARGB_8888, false)
+             ?: throw IllegalStateException("Cannot copy screenshot for OCR")
++        else {
++            val matrix = android.graphics.ColorMatrix().apply { setSaturation(0f) }
++            matrix.postConcat(android.graphics.ColorMatrix(floatArrayOf(
++                1.7f,0f,0f,0f,-80f, 0f,1.7f,0f,0f,-80f, 0f,0f,1.7f,0f,-80f, 0f,0f,0f,1f,0f)))
++            val paint = android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(matrix) }
++            Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also {
++                android.graphics.Canvas(it).drawBitmap(bitmap, 0f, 0f, paint)
++            }
++        }
+         val task = try { reader.process(InputImage.fromBitmap(input, 0)) }
+             catch(error: Exception){ input.recycle();throw error }
+@@ -48,5 +75,6 @@ internal class ScreenReader : AutoCloseable {
+             return ScreenWord(text.take(150), (100f * rect.centerX() / bitmap.width).roundToInt(),
+                 (100f * rect.centerY() / bitmap.height).roundToInt(),
+-                (100f * rect.height() / bitmap.height).roundToInt(), fragment = fragment)
++                (100f * rect.height() / bitmap.height).roundToInt().coerceAtLeast(1), fragment = fragment,
++                width = (100f * rect.width() / bitmap.width).roundToInt().coerceAtLeast(1))
+         }
+         val lines = result.textBlocks.flatMap { it.lines }
+@@ -55,9 +83,14 @@ internal class ScreenReader : AutoCloseable {
+             line.elements.mapNotNull { word(it.text, it.boundingBox, true) }
+         }
+-        (labels + tokens).distinctBy { Triple(it.text, it.x, it.y) }.take(100)
+-    } catch (_: Exception) { emptyList() }
++        return (labels + tokens).distinctBy { Triple(it.text, it.x, it.y) }.take(240)
++    }
+
+-    fun menu(words: List<ScreenWord>, phase: String = FreeMenuPolicy.phase(words.map { it.text })): GameAction? {
+-        if (phase == "blocked" || FreeMenuPolicy.phase(words.map { it.text }) == "blocked") return null
++    override fun close() { if (initialized) runCatching { reader.close() } }
++}
++
++internal object VisionMenu {
++    fun pick(words: List<ScreenWord>, phase: String = FreeMenuPolicy.phase(words.map { it.text })): GameAction? {
++        if (phase == "blocked" || VisionPolicy.isAd(words) || DecisionGuard.blocked(words.map { it.text }) ||
++            FreeMenuPolicy.phase(words.map { it.text }) == "blocked") return null
+         val candidate = words.filter { w ->
+             !w.fragment && w.x in 12..88 && w.y in 22..93 && FreeMenuPolicy.accepts(phase, w.text) &&
+@@ -69,6 +102,4 @@ internal class ScreenReader : AutoCloseable {
+             120, .92, "Free menu: ${candidate.text}", "MENU5|$phase|${FreeMenuPolicy.normalize(candidate.text)}")
+     }
+-
+-    override fun close() { if (initialized) runCatching { reader.close() } }
+ }
+
+diff --git a/app/src/test/java/app/gamelearner/agent/AgentPromptTest.kt b/app/src/test/java/app/gamelearner/agent/AgentPromptTest.kt
+index 73bb5dc..e645488 100644
+--- a/app/src/test/java/app/gamelearner/agent/AgentPromptTest.kt
++++ b/app/src/test/java/app/gamelearner/agent/AgentPromptTest.kt
+@@ -43,4 +43,15 @@ class AgentPromptTest {
+     }
+
++    @Test fun denseOcrAndAllHistoryFieldsStillFitThePrompt() {
++        val escaped = "a\"\\\u2000".repeat(1000)
++        val profile = GameProfile("id", escaped, escaped, "Goal", escaped)
++        val prompt = AgentPrompt.build(profile, escaped, emptyList(), escaped, escaped,
++            "Play @50,70 [button shape] $escaped", escaped, escaped, true)
++        assertTrue(prompt.length <= 6500)
++        val json = JSONObject(prompt.substringAfter("Task and historical context:\n"))
++        assertTrue(json.getString("current_screen_text_percent_xy").startsWith("Play @50,70"))
++        assertTrue(json.getBoolean("discovery_mode"))
++    }
++
+     @Test fun heavilyEscapedContextStillProducesCompleteBoundedJson() {
+         val weird = "\u2000\"\\".repeat(1000)
+diff --git a/app/src/test/java/app/gamelearner/agent/VisionPolicyTest.kt b/app/src/test/java/app/gamelearner/agent/VisionPolicyTest.kt
+new file mode 100644
+index 0000000..8c2166e
+--- /dev/null
++++ b/app/src/test/java/app/gamelearner/agent/VisionPolicyTest.kt
+@@ -0,0 +1,177 @@
++package app.gamelearner.agent
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class VisionPolicyTest {
++    private fun word(text: String, x: Int = 50, y: Int = 70, h: Int = 3, width: Int = 12) =
++        ScreenWord(text, x, y, h, width = width)
++    private fun screen(vararg lines: String) = ContextPolicy.inspect(lines.map { word(it) })
++    private val tap = GameAction("tap", listOf(TouchPoint(.5f, .7f)), 120, .99, "Play", "Menu")
++    private val key = VisualKey.encode(IntArray(1024) { 0xff112233.toInt() })
++
++    @Test fun smallTextGetsHigherResolutionWithinTheSceneGuardLimit() {
++        assertEquals(1280, VisionPolicy.captureEdge(1))
++        assertEquals(1600, VisionPolicy.captureEdge(0))
++        assertEquals(1920, VisionPolicy.captureEdge(2))
++        for (pace in -1..3) {
++            val size = VisionPolicy.captureEdge(pace)
++            assertTrue(size * size <= 4_000_000)
++            assertEquals(1280, VisionPolicy.modelEdge(pace, true, true))
++        }
++        assertEquals(768, VisionPolicy.modelEdge(1, true, false))
++        assertEquals(1280, VisionPolicy.modelEdge(2, false, false))
++    }
++
++    @Test fun onlySpecificNativeAdViewsCanIdentifyABanner() {
++        assertTrue(VisionPolicy.adContainer("com.google.android.gms.ads.AdView"))
++        assertTrue(VisionPolicy.adContainer("com.example.sdk.NativeAdView"))
++        assertFalse(VisionPolicy.adContainer("android.webkit.WebView"))
++        assertFalse(VisionPolicy.adContainer("game.ui.LoadView"))
++        assertFalse(VisionPolicy.adContainer("com.game.Adventure"))
++        assertEquals(BannerBands(), VisionPolicy.bands(listOf(word("Sponsored"))))
++    }
++
++    @Test fun bottomAdIsExcludedWithoutShiftingTheGame() {
++        val ad = word("Advertisement", 50, 94, 10, 95).copy(adSurface = true)
++        val bands = VisionPolicy.bands(listOf(ad))
++        assertEquals(88, bands.bottom)
++        assertTrue(bands.permits(tap))
++        val end = TouchPoint(.5f, .94f)
++        assertFalse(bands.permits(tap.copy(points = listOf(end))))
++        assertFalse(bands.permits(tap.copy(kind = "swipe", points = tap.points + end + tap.points)))
++        val play = word("Play").copy(nativeClickable = true)
++        val labels = VisionPolicy.merge(listOf(ad, play), listOf(word("Install now", 45, 94)), bands)
++        assertEquals(listOf(play), labels)
++        assertEquals(tap.points, ContextPolicy.candidates(ContextPolicy.inspect(labels)).single().points)
++    }
++
++    @Test fun topBannerIsolatedButUncertainOrCentralAdStopsAllGestures() {
++        val ad = word("Advertisement", 50, 6, 10, 99).copy(adSurface = true)
++        val top = VisionPolicy.bands(listOf(ad))
++        assertTrue(top.masked)
++        assertFalse(top.permits(tap.copy(points = listOf(TouchPoint(.5f, .1f)))))
++        assertTrue(top.permits(tap))
++        for (unknown in listOf(ad.copy(y = 45), ad.copy(h = 97), ad.copy(width = 18))) {
++            val blocked = VisionPolicy.bands(listOf(unknown))
++            assertTrue(blocked.blocked)
++            assertFalse(blocked.permits(tap))
++        }
++    }
++
++    @Test fun adScreensDoNotOfferEvenFamiliarGameButtons() {
++        for (ad in listOf("Sponsored", "Skip this ad", "Install now", "Ad ends in 3", "AdChoices")) {
++            val words = listOf(word("Main menu"), word("Play").copy(nativeClickable = true), word(ad, 85, 12))
++            val c = ContextPolicy.inspect(words)
++            assertEquals("blocked", c.phase)
++            assertTrue(ContextPolicy.candidates(c).isEmpty())
++            assertNull(VisionMenu.pick(words, "menu"))
++            assertFalse(VisionPolicy.recheck(screen("Play"), c, tap))
++        }
++        assertEquals(tap.points, VisionMenu.pick(listOf(word("Main menu"), word("Play")))?.points)
++    }
++
++    @Test fun combiningTwoOcrPassesPreservesNativeTargetsAndCostWarnings() {
++        val native = word("Play").copy(nativeClickable = true)
++        val words = VisionPolicy.merge(listOf(native),
++            listOf(word("PLAY"), word("Play").copy(fragment = true), word("Play +")), BannerBands())
++        assertEquals(listOf(native, word("Play +")), words)
++        assertTrue(ContextPolicy.candidates(ContextPolicy.inspect(words)).isEmpty())
++        assertFalse(VisionPolicy.recheck(screen("Play"), ContextPolicy.inspect(words), tap))
++    }
++
++    @Test fun recognisesACompactButtonWithAGapForItsLabel() {
++        val rgb = IntArray(100 * 160) { 0xff151515.toInt() }
++        for (y in 105..118) for (x in 28..71) rgb[y * 100 + x] = 0xff20cd9f.toInt()
++        for (y in 110..113) for (x in 44..55) rgb[y * 100 + x] = -1
++        val boxes = ControlRegions.find(rgb, 100, 160)
++        val box = boxes.single()
++        assertEquals(50, box.x)
++        assertEquals(70, box.y)
++        assertEquals(44, box.width)
++        assertTrue(box.visualHint)
++        val label = word("Play")
++        assertTrue(VisionPolicy.supports(label, boxes))
++        assertFalse(VisionPolicy.supports(label.copy(fragment = true), boxes))
++        assertFalse(VisionPolicy.supports(label.copy(x = 40), boxes))
++        assertTrue(ContextPolicy.candidates(ContextPolicy.inspect(boxes)).isEmpty())
++        assertTrue(ContextPolicy.candidates(ContextPolicy.inspect(listOf(label))).isEmpty())
++        val context = ContextPolicy.inspect(listOf(label.copy(outlined = true)))
++        assertEquals(tap.points, ContextPolicy.candidates(context).single().points)
++        assertTrue(context.promptText().contains("[button shape]"))
++    }
++
++    @Test fun ignoresUniformFramesAndDenseColoredPuzzleBoards() {
++        val grid = IntArray(120 * 120) { 0xff555555.toInt() }
++        assertTrue(ControlRegions.find(grid, 120, 120).isEmpty())
++        for (row in 0..4) for (col in 0..4) {
++            for (dy in 0..9) for (dx in 0..9) grid[(row * 20 + dy + 4) * 120 + col * 20 + dx + 4] = 0xff33cc66.toInt()
++        }
++        assertTrue(ControlRegions.find(grid, 120, 120).isEmpty())
++        assertTrue(ControlRegions.find(grid, 10, 0).isEmpty())
++    }
++
++    @Test fun changesToTheTargetOrTutorialInvalidateOldDecisions() {
++        val original = screen("Play")
++        assertTrue(VisionPolicy.recheck(original, screen("PLAY"), tap))
++        assertFalse(VisionPolicy.recheck(original, screen("Settings"), tap))
++        assertFalse(VisionPolicy.recheck(original, screen("Loading"), tap))
++        assertFalse(VisionPolicy.recheck(original, screen("Play", "Confirm purchase"), tap))
++        assertFalse(VisionPolicy.recheck(original, ContextPolicy.inspect(listOf(word("Play", 68))), tap))
++        assertFalse(VisionPolicy.recheck(screen("Tap the star"), screen("Hold the star"), tap))
++    }
++
++    @Test fun clearStepChangesCountEvenWithAnUnchangedThumbnail() {
++        val start = screen("Step 1 of 4")
++        val next = screen("Step 2/4")
++        assertTrue(VisionPolicy.labelsChanged(start, next))
++        assertEquals("progress", VisionPolicy.outcome(start, next))
++        assertEquals("progress", VisionPolicy.outcome(screen("Level 17"), screen("Level 18")))
++        assertNull(VisionPolicy.outcome(start, screen("Step 2/6")))
++        assertNull(VisionPolicy.outcome(start, screen("Step 3/4")))
++        assertNull(VisionPolicy.outcome(start, screen("Level 2")))
++        assertNull(VisionPolicy.outcome(start, screen("Step 2/4", "Step 3/4")))
++        assertNull(VisionPolicy.outcome(screen("Score 1"), screen("Score 2")))
++        assertFalse(VisionPolicy.labelsChanged(start, ContextPolicy.inspect(start.words +
++            word("Possible control").copy(visualHint = true) + word("New").copy(fragment = true))))
++    }
++
++    @Test fun interruptionsAndRepeatedEndScreensDoNotTeachFalseOutcomes() {
++        val start = screen("Level 8")
++        assertEquals("progress", VisionPolicy.outcome(start, screen("You win")))
++        assertEquals("failure", VisionPolicy.outcome(start, screen("Game over")))
++        assertEquals("unknown", VisionPolicy.outcome(screen("You win"), screen("You win")))
++        for (line in listOf("Sponsored", "Loading", "Confirm purchase", "Enter password")) {
++            assertEquals("unknown", VisionPolicy.outcome(start, screen("You win", line)))
++        }
++    }
++
++    @Test fun newInstructionDoesNotInheritAStallOrAFailedTrial() {
++        val trials = ContextTrials()
++        val a = screen("Tap the star")
++        val b = screen("Tap the moon")
++        trials.record(key, a, tap, "no_change")
++        trials.observe(key, a)
++        assertEquals(1, trials.observe(key, a))
++        assertEquals(0, trials.observe(key, b))
++        assertTrue(trials.avoided(key, a, tap))
++        assertFalse(trials.avoided(key, b, tap))
++    }
++
++    @Test fun teachingRequiresMatchingScreenGestureAndHumanConfirmation() {
++        val swipe = GameAction("swipe", listOf(TouchPoint(.7f, .5f), TouchPoint(.3f, .5f)), 300)
++        val taught = Recall(1, swipe, .999, 1, 0, "demonstration", "unknown", visualKey = key)
++        fun replay(cue: String, example: Recall = taught, rejected: Boolean = false): GameAction? {
++            val examples = listOf(example)
++            val prior = SessionHistory().onScreen(examples, key)
++            return ContextPolicy.taughtTutorial(screen(cue), examples, prior, key) { rejected }
++        }
++        assertEquals(swipe.points, replay("Swipe left")?.points)
++        assertNull(replay("Swipe right"))
++        assertNull(replay("Tap the star"))
++        assertNull(replay("Swipe left", taught.copy(good = 0, autoGood = 20)))
++        assertNull(replay("Swipe left", taught.copy(bad = 1)))
++        assertNull(replay("Swipe left", taught.copy(similarity = .90)))
++        assertNull(replay("Swipe left", rejected = true))
++    }
++}

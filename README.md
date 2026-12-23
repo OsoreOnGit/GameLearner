@@ -1,6 +1,19 @@
-# GameLearner 2.2 Alpha — Session Memory
+# GameLearner 2.3 Alpha — Game Vision
 
 GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game you permit it to control, enable accessibility, then use it only where automation is allowed. Vision and learning run on the phone.
+
+## When the game looks fine but a control is missed
+
+1. In **Autonomous play**, choose **Careful** for small labels. Enable **Learn automatically**, **Discover new controls and follow tutorials** and **Review each suggested move** while testing.
+2. Open the selected game. In the floating panel choose **Expand controls → Check vision**. Play pauses. The preview shows the actual frame, capture method, size and recognition counts. It closes after 45 seconds and stays paused.
+3. Blue boxes show text. Gold boxes show possible controls, including native buttons and colored shapes. Green rings identify candidates from the free-control rules before checks against your previous outcomes. A model can see other game elements. A shape alone never authorizes a tap.
+4. Close the preview. Use **Teach** to demonstrate one missed tap, hold or swipe. A demonstration is saved only after the screen is checked again and Android reports the gesture completed. Press **Play** to resume. Use **Wrong** if a move was a bad choice.
+
+**Vision.** The maximum long edge is 1,280 pixels in Fast, 1,600 in Balanced and 1,920 in Careful. GameLearner reads each fresh frame, including labels nested under other views. It tries a second high-contrast text scan on sparse screens and in Careful mode. Additional recognition can slow decisions. Previews stay on the device and are discarded on close.
+
+**Overlays.** Clearly identified, bounded native ad banners at the top or bottom are masked before recognition and memory matching. Touch coordinates stay relative to the entire game window. Ambiguous native ad regions and recognized interstitials pause play. Close those manually and press **Play**. A game can draw ads, icons or text directly into its own surface. Recognition can miss these, and no scan can recover content hidden behind an opaque overlay.
+
+**Learning.** Visible wins, losses and unambiguous single-step changes in a level or tutorial counter inform the previous move. Loading and restricted frames supply no positive or negative vote. A new tutorial instruction can clear a stale failed trial. When no named control is available, a matching confirmed gesture can be recalled if the current instruction supports it. The screen and target are checked again before acting.
 
 ## What carries over
 
@@ -25,7 +38,7 @@ When you press Play, GameLearner reads up to 12 completed learning runs for the 
 
 ## Build and checks
 
-The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). The 2.2 changes are in [session-memory.patch](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, runs Android unit tests and lint, and checks the package name and version.
+The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Game Vision](patches/v23/vision.patch) applies after [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, runs Android unit tests and lint, and checks the package name and version.
 
 Pushes to `codex/**` run the checks with a temporary debug key. Only `main` builds the update with the original signing certificate and uploads the installable APK. The editable source archive can be opened in Android Studio. Use JDK 17, Android SDK 36 and Build Tools 35.0.0. From the extracted Android project run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
 
