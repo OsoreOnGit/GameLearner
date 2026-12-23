@@ -1,6 +1,19 @@
-# GameLearner 2.3 Alpha — Game Vision
+# GameLearner 2.4 Alpha — Watch Me
 
 GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game you permit it to control, enable accessibility, then use it only where automation is allowed. Vision and learning run on the phone.
+
+## Learn from a play session
+
+1. Select the game and goal. In **Autonomous play**, use **Open game & watch me**. You can also choose **Expand controls → Watch me** in the game. Autonomous play pauses.
+2. Play normally. **Watch** observes Android button clicks and long clicks. The counter shows distinct examples matched to a recent screen. Drag the heading to keep it clear of game controls.
+3. If the counter stays at zero or you want to show swipes, tap **Guided**. A gold border marks the input area. Wait for **Ready**, then use one finger for up to 1.2 seconds. The app checks the screen and sends the move to the game after you lift. Wait for **Ready** again. Use **Watch** to return to passive observation.
+4. Choose **Save** once to confirm the whole lesson for this game and goal, or **Discard** to keep none of it. Press **Play** on the same goal to use saved examples. Enable **Review each suggested move** for the first run. Use **Wrong** to correct recalled moves.
+
+**What it learns.** GameLearner pairs each demonstrated gesture with the screen before it. A close match can recall a gesture. Repeated controls seen in different scenes can guide the local model, which must still check the current target. The Yarn solver can favor a demonstrated spool among eligible moves. Examples carry human feedback and do not automatically earn a win. The app never runs a recorded sequence on a timer.
+
+**Limits.** Native events identify the center of a button and an approximate long press. Many games draw their own controls without sending Android click events. Guided works with these games but adds delay. Very quick actions, simultaneous touches, long joystick drags and gestures near the screen edges may be missed. Leave the lesson before entering private information. Recognition can miss ads or restricted screens.
+
+**Local storage.** Save retains visual descriptors, normalized gestures and feedback on the phone. No screen video, raw screenshots or typed input are saved by Watch. A lesson pauses after 10 minutes, 150 distinct examples, leaving the game, or a detected restricted screen. Save or discard the pending examples before starting another session. Stopping the service discards unsaved examples.
 
 ## When the game looks fine but a control is missed
 
@@ -38,7 +51,7 @@ When you press Play, GameLearner reads up to 12 completed learning runs for the 
 
 ## Build and checks
 
-The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Game Vision](patches/v23/vision.patch) applies after [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, runs Android unit tests and lint, and checks the package name and version.
+The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Watch Me](patches/v24/watch.patch) applies after [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, runs Android unit tests and lint, and checks the package name and version.
 
 Pushes to `codex/**` run the checks with a temporary debug key. Only `main` builds the update with the original signing certificate and uploads the installable APK. The editable source archive can be opened in Android Studio. Use JDK 17, Android SDK 36 and Build Tools 35.0.0. From the extracted Android project run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
 
