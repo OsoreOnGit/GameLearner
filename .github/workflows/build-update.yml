@@ -149,7 +149,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo '72589e3e70bac73a81afc6db3997ab1411f0209b170bb2d57a3c67cdefebe77f  patches/v261/active-play.patch' | sha256sum --check
+          echo '918a5d68c2e9aa136b2a998776bb75c201c44c0d3e283a8c941bacf154768fb4  patches/v261/active-play.patch' | sha256sum --check
           patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v261/active-play.patch
           patch --batch --fuzz=0 -p1 -d GameLearner < patches/v261/active-play.patch
           grep -Fq 'versionCode = 27' GameLearner/app/build.gradle.kts

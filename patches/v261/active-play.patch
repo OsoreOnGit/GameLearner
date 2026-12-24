@@ -12,24 +12,71 @@ index 7828331..88576b7 100644
          ndk { abiFilters += listOf("arm64-v8a") }
      }
 diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
-index 6ac9d29..844aa80 100644
+index 6ac9d29..ef83824 100644
 --- a/app/src/main/java/app/gamelearner/MainActivity.kt
 +++ b/app/src/main/java/app/gamelearner/MainActivity.kt
-@@ -353,5 +353,5 @@ class MainActivity : Activity() {
+@@ -34,4 +34,5 @@ import android.widget.TextView
+ import android.widget.Toast
+ import app.gamelearner.access.PlayerService
++import app.gamelearner.access.CaptureSource
+ import app.gamelearner.agent.ExperienceStore
+ import app.gamelearner.agent.SessionMonitor
+@@ -75,4 +76,5 @@ class MainActivity : Activity() {
+     private lateinit var mapSummary: TextView
+     private lateinit var mapDetail: TextView
++    private lateinit var captureButton: Button
+     private lateinit var turnMap: Button
+     private lateinit var mapNav: LinearLayout
+@@ -353,5 +355,5 @@ class MainActivity : Activity() {
          }
          top.addView(pageTitle, weight())
 -        top.addView(badge("2.6 ALPHA", Ink.violet))
 +        top.addView(badge("2.6.1 ALPHA", Ink.violet))
          content.addView(top)
 
-@@ -605,5 +605,5 @@ class MainActivity : Activity() {
+@@ -441,4 +443,20 @@ class MainActivity : Activity() {
+         pair(pace,button("Duration",symbol=Symbol.CLOCK) { durationDialog() },
+             button("Targets",symbol=Symbol.TARGET) { editTargets() })
++        if (Build.VERSION.SDK_INT>=34) {
++            val capture=section("Game graphics",page=1)
++            captureButton=button("Capture source",symbol=Symbol.EYE) {
++                val pkg=selected().packageName
++                val choices=CaptureSource.values()
++                AlertDialog.Builder(this).setTitle("Capture source for this game")
++                    .setSingleChoiceItems(choices.map { it.label }.toTypedArray(),
++                        choices.indexOf(settings.captureSource(pkg))) { dialog,i ->
++                        settings.setCaptureSource(pkg,choices[i])
++                        updateLimits()
++                        dialog.dismiss()
++                    }.setNegativeButton("Cancel",null).show()
++            }.apply { tag="capture-source" }
++            capture.addView(captureButton)
++            capture.addView(note("Missing or frozen game graphics? Try Display crop, then open Check vision. It hides the floating controls and reads the visible game area. Game window captures the app window directly."))
++        }
+         val summary = section("",page=2)
+         memoryGame = heading("")
+@@ -589,5 +607,5 @@ class MainActivity : Activity() {
+             }, 10)
+         })
+-        model.addView(toggle("GPU acceleration", settings.useGpu) { settings.useGpu = it })
++        model.addView(toggle("GPU acceleration for local AI", settings.useGpu) { settings.useGpu = it })
+         model.addView(button("Pin current model for selected game"){
+             if(!settings.hasModel()){toast("Download or import a model first.");return@button}
+@@ -597,5 +615,5 @@ class MainActivity : Activity() {
+             settings.unpinModel(selected().packageName);refresh()
+         })
+-        model.addView(note("If the model fails to load, turn off GPU acceleration or switch to a different model."))
++        model.addView(note("GPU acceleration affects the AI model. Choose the screen capture source under Games."))
+         val play = section("Play preferences",page=3)
+         play.addView(toggle("Review each suggested move", settings.reviewActions) { settings.reviewActions = it })
+@@ -605,5 +623,5 @@ class MainActivity : Activity() {
          play.addView(text("Weak remembered moves are checked more often. Reliable moves can reduce AI calls.",12f,muted))
          play.addView(toggle("Discover new controls and follow tutorials",settings.discoverControls){settings.discoverControls=it})
 -        play.addView(text("Reads game text, follows visible instructions and tests distinct grounded actions. Safety checks can miss unfamiliar screens. Use review for new games.",12f,muted))
 +        play.addView(text("Tries visible game controls and follows clear movement instructions. If a move has no effect, Play looks for another target or retries once. Enable review to approve moves yourself.",12f,muted))
          play.addView(toggle("Explore proven alternative moves",settings.exploreStrategies){settings.exploreStrategies=it})
          play.addView(toggle("Low battery protection",settings.protectBattery){settings.protectBattery=it})
-@@ -613,9 +613,9 @@ class MainActivity : Activity() {
+@@ -613,10 +631,10 @@ class MainActivity : Activity() {
          play.addView(note("Set pace, duration, targets and battery threshold in Games. Heat protection is automatic."))
          val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
 -        val about = section("GameLearner 2.6 Alpha",
@@ -38,24 +85,333 @@ index 6ac9d29..844aa80 100644
          about.addView(note("Learning uses saved moves and estimated outcomes. It doesn’t retrain the model. Screen reading and decision speed vary by game."))
          about.addView(button("Copy diagnostics"){
 -            val report="GameLearner 2.6 Alpha\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
+-                "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
 +            val report="GameLearner 2.6.1 Alpha\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
-                 "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
++                "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nAI GPU: ${settings.useGpu}\nCapture: ${settings.captureSource(selected().packageName).label}\n"+
                  "Controls: ${PlayerService.instance!=null}\nStatus: ${PlayerService.status}\n"+
-@@ -886,5 +886,5 @@ class MainActivity : Activity() {
+                 SessionMonitor.snapshot.summary()+"\nMemory: "+memoryCount.ifBlank { "Open Learning to load statistics" }
+@@ -692,4 +710,5 @@ class MainActivity : Activity() {
+
+     private fun updateLimits() {
++        if (::captureButton.isInitialized) captureButton.text = getString(R.string.capture_source,settings.captureSource(selected().packageName).label)
+         val active = settings.pace
+         paceChoices.forEachIndexed { i,v ->
+@@ -886,5 +905,5 @@ class MainActivity : Activity() {
          if (service == null) { enableButton.performClick(); return }
          if (mode == LaunchMode.PLAY && !settings.hasGameModel(game.packageName)) {
 -            toast("No local model. Play can reuse learned moves on matching screens.")
 +            toast("No local model. Play can still read supported spools, buttons and tutorials.")
          }
          service.begin(game, settings.goal, mode)
-@@ -970,5 +970,6 @@ class MainActivity : Activity() {
+@@ -970,5 +989,6 @@ class MainActivity : Activity() {
              track.update(snap.progress,snap.failures,snap.noChange,snap.unknown)
              val feedback = if (service?.hasLesson == true) "Save or discard your lesson in the floating Watch panel." else PlayerService.status
 -            statusText.text = getString(R.string.session_results,snap.progress,snap.failures,snap.noChange,snap.unknown,feedback)
-+            statusText.text = getString(R.string.session_results,snap.progress,snap.failures,snap.noChange,snap.unknown,feedback) +
-+                if (snap.retries>0) "\nRecovery attempts · ${snap.retries}" else ""
++            val results=getString(R.string.session_results,snap.progress,snap.failures,snap.noChange,snap.unknown,feedback)
++            statusText.text = if (snap.retries>0) getString(R.string.recovery_attempts,results,snap.retries) else results
              stopButton.visibility = if (hasSession && !service.hasLesson) View.VISIBLE else View.GONE
          }
+diff --git a/app/src/main/java/app/gamelearner/Settings.kt b/app/src/main/java/app/gamelearner/Settings.kt
+index 4e571bd..d3ef3be 100644
+--- a/app/src/main/java/app/gamelearner/Settings.kt
++++ b/app/src/main/java/app/gamelearner/Settings.kt
+@@ -2,4 +2,5 @@ package app.gamelearner
+
+ import android.content.Context
++import app.gamelearner.access.CaptureSource
+ import app.gamelearner.game.GameProfiles
+ import java.io.File
+@@ -24,4 +25,11 @@ class Settings(context: Context) {
+         get() = prefs.getString("modelLabel", "No model selected")!!
+         set(value) { prefs.edit().putString("modelLabel", value).apply() }
++    internal fun captureSource(pkg: String): CaptureSource {
++        val name = prefs.getString("capture_source:$pkg",null)
++        return CaptureSource.values().firstOrNull { it.name == name } ?: CaptureSource.AUTO
++    }
++    internal fun setCaptureSource(pkg: String, choice: CaptureSource) {
++        prefs.edit().putString("capture_source:$pkg", choice.name).apply()
++    }
+     var useGpu: Boolean
+         get() = prefs.getBoolean("gpu", true)
+diff --git a/app/src/main/java/app/gamelearner/access/CapturePolicy.kt b/app/src/main/java/app/gamelearner/access/CapturePolicy.kt
+new file mode 100644
+index 0000000..5ca6699
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/access/CapturePolicy.kt
+@@ -0,0 +1,37 @@
++package app.gamelearner.access
++
++internal enum class CaptureSource(val label: String) {
++    AUTO("Automatic"), DISPLAY("Display crop"), WINDOW("Game window")
++}
++
++/** Select only Android-provided screenshots. The decoder's GPU setting is unrelated. */
++internal object CapturePolicy {
++    fun renderer(name: String, width: Int, height: Int): Boolean {
++        if (width !in 55..100 || height !in 40..100) return false
++        return name.substringAfterLast('.').lowercase().let {
++            it.endsWith("surfaceview") || it.endsWith("textureview") ||
++                it=="unityplayer" || it=="unrealsurface" || it=="godotview"
++        }
++    }
++
++    // The toolbar can be visible even when the play area is transparent or black.
++    fun emptyCenter(samples: IntArray): Boolean {
++        if (samples.size!=81) return false
++        var missing=0
++        for (y in 1..6) for (x in 1..7) {
++            val p=samples[9*y+x]
++            if ((p ushr 24)<32 || (p shr 16 and 255)<14 && (p shr 8 and 255)<14 && (p and 255)<14)
++                missing++
++        }
++        return missing>=39
++    }
++
++    fun tryDisplay(choice: CaptureSource, gameId: String, surface: Boolean, empty: Boolean): Boolean {
++        if (gameId=="practice") return false
++        return when (choice) {
++            CaptureSource.WINDOW -> false
++            CaptureSource.DISPLAY -> true
++            CaptureSource.AUTO -> gameId.startsWith("yarn_") || surface || empty
++        }
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/access/GameFrame.kt b/app/src/main/java/app/gamelearner/access/GameFrame.kt
+index 485b131..cf44b5b 100644
+--- a/app/src/main/java/app/gamelearner/access/GameFrame.kt
++++ b/app/src/main/java/app/gamelearner/access/GameFrame.kt
+@@ -20,4 +20,5 @@ class GameFrame(
+     var bitmap = bitmap
+         private set
++    internal var renderedSurface = false
+     internal var labels: List<ScreenWord> = emptyList()
+         private set
+diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+index f9da7a6..a2c292e 100644
+--- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
++++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+@@ -34,4 +34,7 @@ import app.gamelearner.PracticeActivity
+ import app.gamelearner.Settings
+ import app.gamelearner.agent.GameAction
++import app.gamelearner.agent.PlayRecovery
++import app.gamelearner.agent.YarnPolicy
++import app.gamelearner.agent.YarnState
+ import app.gamelearner.agent.LaunchMode
+ import app.gamelearner.ui.Ink
+@@ -87,5 +90,5 @@ class PlayerService : AccessibilityService() {
+     private var gestureInFlight = false
+     private val windowIdentity = WindowIdentity()
+-    private var preferDisplayCapture = false
++    private var displayWindow: Int? = null
+     private val visionSettings by lazy { Settings(this) }
+     var foregroundDetail = "Waiting for the selected game."
+@@ -106,4 +109,5 @@ class PlayerService : AccessibilityService() {
+                 event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0) {
+                 windowIdentity.forget(event.windowId)
++                if (displayWindow == event.windowId) displayWindow = null
+             }
+             if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+@@ -147,5 +151,5 @@ class PlayerService : AccessibilityService() {
+         removeTeaching()
+         hideControls()
+-        preferDisplayCapture = false
++        displayWindow = null
+         profile = selected
+         refreshWindowCache()
+@@ -366,5 +370,8 @@ class PlayerService : AccessibilityService() {
+             val button = if (clickable && small) r else inherited
+             if (visible) {
+-                val ad = VisionPolicy.adContainer(node.className?.toString().orEmpty())
++                val className = node.className?.toString().orEmpty()
++                val ad = VisionPolicy.adContainer(className)
++                if (!ad && CapturePolicy.renderer(className,100*r.width()/frame.bounds.width(),
++                        100*r.height()/frame.bounds.height())) frame.renderedSurface = true
+                 val texts = listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
+                     .filter { it.isNotBlank() }.distinct()
+@@ -416,6 +423,50 @@ class PlayerService : AccessibilityService() {
+     }
+
++    private class DisplayRetry(val id: Int, val bounds: Rect, val rotation: Int) :
++        IllegalStateException("Checking the visible game area")
++
++    // Switch only when no move is in flight. Rechecking a pending move must use
++    // the same capture path as its original observation.
++    internal fun retryDisplay(pkg: String, windowId: Int) {
++        if (profile?.packageName==pkg && profile?.id!="practice" && Build.VERSION.SDK_INT>=34 &&
++            visionSettings.captureSource(pkg)==CaptureSource.AUTO) displayWindow=windowId
++    }
++
++    private fun cropClear(window: AccessibilityWindowInfo, bounds: Rect): Boolean = runCatching {
++        windows.none { other ->
++            other.displayId==Display.DEFAULT_DISPLAY && other.id!=window.id && other.layer>window.layer &&
++                other.type!=AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
++                Rect().also { other.getBoundsInScreen(it) }.let { r ->
++                    r.intersect(bounds) && (other.type==AccessibilityWindowInfo.TYPE_APPLICATION ||
++                        other.type==AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
++                        r.width().toLong()*r.height()>bounds.width().toLong()*bounds.height()/8)
++                }
++        }
++    }.getOrDefault(false)
++
+     fun capture(targetPackage: String, allowed: () -> Boolean = { true }, callback: (Result<GameFrame>) -> Unit) {
+         val token = sessionEpoch.get()
++        val choice = visionSettings.captureSource(targetPackage)
++        captureOnce(targetPackage,choice,allowed) { first ->
++            val retry=first.exceptionOrNull() as? DisplayRetry
++            if (retry==null || !allowed() || !activeSession || token!=sessionEpoch.get()) {
++                callback(first)
++            } else {
++                displayWindow=retry.id
++                // The window capture is also a check for secure content. A secure
++                // capture error is final and never enters this fallback.
++                captureOnce(targetPackage,choice,{
++                    val now=currentWindow(targetPackage)
++                    token==sessionEpoch.get() && allowed() && now!=null && now.id==retry.id &&
++                        Rect().also { now.getBoundsInScreen(it) }==retry.bounds &&
++                        windowsManager.defaultDisplay.rotation==retry.rotation
++                },callback)
++            }
++        }
++    }
++
++    private fun captureOnce(targetPackage: String, choice: CaptureSource, allowed: () -> Boolean,
++                            callback: (Result<GameFrame>) -> Unit) {
++        val token = sessionEpoch.get()
+         val lesson = controller.watch
+         var delivered = false
+@@ -453,5 +504,11 @@ class PlayerService : AccessibilityService() {
+                 return@postDelayed
+             }
+-            val windowCapture = Build.VERSION.SDK_INT >= 34 && !preferDisplayCapture && display.contains(bounds)
++            val windowCapture = Build.VERSION.SDK_INT >= 34 && display.contains(bounds) &&
++                (choice==CaptureSource.WINDOW || displayWindow!=window.id)
++            val maySwitch = windowCapture && choice!=CaptureSource.WINDOW && profile?.id!="practice"
++            if (!windowCapture && !cropClear(window,visibleBounds)) {
++                deliver(Result.failure(IllegalStateException("Another window covers the game. Close it and try again.")))
++                return@postDelayed
++            }
+             val resultCallback = object : TakeScreenshotCallback {
+                 override fun onSuccess(result: ScreenshotResult) {
+@@ -478,4 +535,7 @@ class PlayerService : AccessibilityService() {
+                         }
+                         val frameBounds = Rect(visibleBounds)
++                        if (!windowCapture) check(cropClear(checkNotNull(now),frameBounds)) {
++                            "Another window covered the game during capture."
++                        }
+                         val crop = if (windowCapture) pixels else {
+                             val sx = pixels.width.toDouble() / display.width()
+@@ -494,17 +554,19 @@ class PlayerService : AccessibilityService() {
+                         val controlAspect = frameBounds.width().toDouble() / frameBounds.height()
+                         if (abs(capturedAspect / controlAspect - 1.0) >= .025) {
+-                            if (windowCapture) preferDisplayCapture = true
+-                            error("Screenshot geometry mismatch. Retrying with display capture if available.")
++                            if (maySwitch) throw DisplayRetry(window.id,Rect(bounds),rotation)
++                            error("Screenshot geometry mismatch. Check the capture source in Games.")
+                         }
+                         // Uniform/black captures are not actionable, including protected content.
+                         val first = crop.getPixel(crop.width / 2, crop.height / 2) and 0xffffff
+                         var varied = false
++                        val samples = IntArray(81)
+                         for (y in 1..9) for (x in 1..9) {
+-                            val pixel = crop.getPixel(x * (crop.width - 1) / 10, y * (crop.height - 1) / 10) and 0xffffff
+-                            if (pixel != first) varied = true
++                            val pixel = crop.getPixel(x * (crop.width - 1) / 10, y * (crop.height - 1) / 10)
++                            samples[(y-1)*9+x-1] = pixel
++                            if ((pixel and 0xffffff) != first) varied = true
+                         }
+                         if (!varied) {
+-                            if (windowCapture) preferDisplayCapture = true
+-                            error("Blank game screenshot. Waiting for visible game content.")
++                            if (maySwitch) throw DisplayRetry(window.id,Rect(bounds),rotation)
++                            error("Blank game screenshot. Check the capture source in Games.")
+                         }
+                         val longEdge = VisionPolicy.captureEdge(visionSettings.pace)
+@@ -518,4 +580,9 @@ class PlayerService : AccessibilityService() {
+                         val frame = GameFrame(small, frameBounds, captureStarted, rotation, targetPackage, expectedWindowId, windowCapture)
+                         if (profile?.id != "practice") frame.prepare(gameLabels(frame, checkNotNull(now)))
++                        if (maySwitch && CapturePolicy.tryDisplay(choice,profile?.id.orEmpty(),
++                                frame.renderedSurface,CapturePolicy.emptyCenter(samples))) {
++                            if (frame.bitmap!==small) ownedPixels=frame.bitmap
++                            throw DisplayRetry(window.id,Rect(bounds),rotation)
++                        }
+                         ownedPixels = null
+                         deliver(Result.success(frame))
+@@ -529,10 +596,12 @@ class PlayerService : AccessibilityService() {
+                 override fun onFailure(errorCode: Int) {
+                     if (delivered) return
+-                    if (windowCapture && errorCode != ERROR_TAKE_SCREENSHOT_SECURE_WINDOW &&
+-                        errorCode != ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) preferDisplayCapture = true
+-                    deliver(Result.failure(IllegalStateException(
+-                        if (errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) "This game protects its screen from capture."
+-                        else "Android screenshot error $errorCode; ${if (preferDisplayCapture) "display capture" else "window capture"} next."
+-                    )))
++                    val failure = when {
++                        errorCode==ERROR_TAKE_SCREENSHOT_SECURE_WINDOW ->
++                            IllegalStateException("This game protects its screen from capture.")
++                        maySwitch && errorCode==ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR ->
++                            DisplayRetry(window.id,Rect(bounds),rotation)
++                        else -> IllegalStateException("Android screenshot error $errorCode. Check the game window.")
++                    }
++                    deliver(Result.failure(failure))
+                 }
+             }
+@@ -562,5 +631,4 @@ class PlayerService : AccessibilityService() {
+                 }
+             } catch (error: Throwable) {
+-                if (windowCapture && error !is SecurityException) preferDisplayCapture = true
+                 restoreControlsAfterCapture(token)
+                 deliver(Result.failure(error))
+@@ -887,5 +955,5 @@ class PlayerService : AccessibilityService() {
+
+     /** Paused, local preview. Touching the still image never dispatches a gesture. */
+-    internal fun showVision(frame: GameFrame, context: GameContext) {
++    internal fun showVision(frame: GameFrame, context: GameContext, board: YarnState? = null) {
+         hideVision()
+         if (!activeSession || overlay == null || teaching != null || controller.running ||
+@@ -896,5 +964,10 @@ class PlayerService : AccessibilityService() {
+         }
+         val labels = context.words.filterNot { it.fragment }
+-        val possible = (ContextPolicy.candidates(context) + listOfNotNull(
++        val requested=YarnPolicy.requestedColor(context)
++        val spools=board?.moves?.filter { (requested==null || requested==it.color) && YarnPolicy.launchable(board,it) }
++            ?.map { GameAction("tap",listOf(TouchPoint(it.x/100f,it.y/100f)),120,.9) }
++            ?.filter { frame.bands.permits(it) && !DecisionGuard.riskyTarget(context.words,it) }.orEmpty()
++        val controls=PlayRecovery.alternatives(context,"",profile?.packageName=="com.combo.yarnflow")
++        val possible = (spools + controls + ContextPolicy.candidates(context) + listOfNotNull(
+             if (context.tutorial || context.loading || context.phase == "blocked") null
+             else app.gamelearner.agent.VisionMenu.pick(context.words, context.phase)
+@@ -922,8 +995,9 @@ class PlayerService : AccessibilityService() {
+         val description = "$source  ·  ${frame.bitmap.width} × ${frame.bitmap.height}" +
+             (if (frame.bands.masked) "  ·  banner excluded" else "") +
+-            "\n${labels.count { !it.visualHint }} labels  ·  ${labels.count { it.visualHint }} unlabeled  ·  ${possible.size} free targets"
++            "\n${labels.count { !it.visualHint }} labels  ·  ${labels.count { it.visualHint }} unlabeled  ·  ${possible.size} targets" +
++            (if (board==null) "" else "\n${spools.size} spool targets  ·  Rack ${board.freeRack} free  ·  Belt ${board.freeBelt} free")
+         panel.addView(caption(mode, true))
+         panel.addView(caption(description))
+-        val detail = caption("Tap the image to inspect a control. Blue shows text, gold marks possible buttons and green rings show free targets.").apply {
++        val detail = caption("Tap the image to inspect it. Blue marks text, gold marks possible buttons and green rings mark possible moves.").apply {
+             minLines = 2
+             maxLines = 3
+@@ -933,5 +1007,18 @@ class PlayerService : AccessibilityService() {
+         panel.addView(VisionView(frame, labels, possible) { detail.text = it }, LinearLayout.LayoutParams(-1, 0, 1f))
+         panel.addView(detail)
+-        panel.addView(miniButton("Close preview · stay paused") { hideVision() }, LinearLayout.LayoutParams(-1, dp(46)))
++        val buttons = LinearLayout(this)
++        if (Build.VERSION.SDK_INT>=34 && profile?.id!="practice") {
++            val choice = if (frame.windowCapture) CaptureSource.DISPLAY else CaptureSource.WINDOW
++            buttons.addView(miniButton(if (frame.windowCapture) "Use display" else "Use window") {
++                if (preview !== panel || !activeSession || controller.running || profile?.packageName!=frame.packageName)
++                    return@miniButton
++                visionSettings.setCaptureSource(frame.packageName,choice)
++                displayWindow=null
++                hideVision()
++                controller.checkVision()
++            }, LinearLayout.LayoutParams(0,dp(46),1f))
++        }
++        buttons.addView(miniButton("Close · paused") { hideVision() },LinearLayout.LayoutParams(0,dp(46),1f))
++        panel.addView(buttons)
+         val params = WindowManager.LayoutParams(
+             frame.bounds.width(), frame.bounds.height(), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
 diff --git a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt b/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
 index 381e0c0..33c9cca 100644
 --- a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
@@ -125,7 +481,7 @@ index 92bca05..8481a45 100644
      }
  }
 diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
-index 4a1bec5..3857e1d 100644
+index 4a1bec5..b28438c 100644
 --- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
 +++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
 @@ -53,5 +53,4 @@ class PlayController(private val service: PlayerService) {
@@ -360,7 +716,7 @@ index 4a1bec5..3857e1d 100644
 +                    }
                  }
              } catch (error: Throwable) {
-@@ -626,11 +656,12 @@ class PlayController(private val service: PlayerService) {
+@@ -626,11 +656,13 @@ class PlayController(private val service: PlayerService) {
          if (action.kind == "wait") {
              frame.bitmap.recycle()
 -            if (sessionLimit == Long.MAX_VALUE && source in setOf("yarn","model","tutorial","discovery")) {
@@ -369,6 +725,7 @@ index 4a1bec5..3857e1d 100644
 -                idleStreak=if(VisualKey.distance(idleKey,key)<.006)idleStreak+1 else 0
 +                idleStreak=if(VisualKey.distance(idleKey,key)<.006)(idleStreak+1).coerceAtMost(100) else 1
                  idleKey=key
++                if (idleStreak>=2 && frame.windowCapture && transition==null) service.retryDisplay(game.packageName,frame.windowId)
                  if(idleStreak>=3)lastDescription="No useful action for several observations. Recheck actual game controls; choose a different safe visible action."
 -                service.setStatus("Waiting $idleStreak · ${action.reason}")
 -                main.postDelayed({ if (isCurrent(token)) observe(token) }, EvolutionPolicy.idleDelay(idleStreak,action.durationMs.coerceAtLeast(1000)))
@@ -377,17 +734,40 @@ index 4a1bec5..3857e1d 100644
 +                main.postDelayed({ if (isCurrent(token)) observe(token) },delay)
              } else retry(token, "Waiting · ${action.reason}", action.durationMs)
              return
-@@ -672,7 +703,9 @@ class PlayController(private val service: PlayerService) {
+@@ -672,7 +704,10 @@ class PlayController(private val service: PlayerService) {
                      try {
                          if (!isCurrent(token)) { current.bitmap.recycle(); return@execute }
 -                        val fresh = if (game.id == "practice") lastContext else screenReader.read(current, settings.pace == 2)
+-                        val stable = current.windowId == frame.windowId && current.rotation == frame.rotation &&
 +                        val fresh = if (game.id == "practice") lastContext else screenReader.read(current, settings.pace == 2 || idleStreak>0,
 +                            source=="yarn" && (idleStreak>0 || recoveryCount>0))
-                         val stable = current.windowId == frame.windowId && current.rotation == frame.rotation &&
++                        val stable = current.windowId == frame.windowId && current.windowCapture==frame.windowCapture &&
++                            current.rotation == frame.rotation &&
                              current.bounds == frame.bounds && current.bands == frame.bands && current.bands.permits(action) &&
 +                            (source != "yarn" || YarnVision.stillVisible(current,fresh,action)) &&
                              (source != ButtonSignals.SOURCE || ButtonSignals.supports(fresh,action)) &&
                              (source != RepeatedControls.SOURCE || RepeatedControls.supports(fresh,action)) &&
+@@ -760,5 +795,6 @@ class PlayController(private val service: PlayerService) {
+             if (epoch.get() != token) { frame.bitmap.recycle(); return@capture }
+             worker.execute {
+-                val context = try { screenReader.read(frame, settings.pace == 2) }
++                val scanYarn = preview && game.packageName == "com.combo.yarnflow" && goal==game.defaultGoal
++                val context = try { screenReader.read(frame, settings.pace == 2 || scanYarn, scanYarn) }
+                 catch (error: Throwable) {
+                     frame.bitmap.recycle()
+@@ -766,8 +802,11 @@ class PlayController(private val service: PlayerService) {
+                     return@execute
+                 }
++                val board = if (scanYarn) runCatching {
++                    YarnFastScanner.observe(frame.bitmap,context.words,detailed=true)
++                }.getOrNull() else null
+                 main.post {
+                     if (epoch.get() != token) { frame.bitmap.recycle(); return@post }
+                     if (preview) {
+-                        service.showVision(frame, context)
++                        service.showVision(frame, context, board)
+                     } else if (context.phase == "blocked" || context.loading || DecisionGuard.blocked(context.words.map { it.text })) {
+                         frame.bitmap.recycle()
 diff --git a/app/src/main/java/app/gamelearner/agent/PlayRecovery.kt b/app/src/main/java/app/gamelearner/agent/PlayRecovery.kt
 new file mode 100644
 index 0000000..1e2d24b
@@ -541,6 +921,35 @@ index 36e572d..a965cd1 100644
 +        }
          val a = counter(before) ?: return null
          val b = counter(after) ?: return null
+diff --git a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
+index 3f6076e..20c7233 100644
+--- a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
+@@ -9,5 +9,5 @@ internal data class WatchExample(val signature: FloatArray, val key: String, val
+
+ internal data class WatchScreen(val signature: FloatArray, val key: String, val context: GameContext,
+-    val bands: BannerBands, val capturedAt: Long, val readyAt: Long) {
++    val bands: BannerBands, val capturedAt: Long, val readyAt: Long, val windowCapture: Boolean = false) {
+     fun fresh(now: Long) = now >= readyAt && now - capturedAt in 0L..2400L
+ }
+@@ -99,5 +99,5 @@ internal object WatchPolicy {
+
+     fun stable(a: WatchScreen, b: WatchScreen, move: GameAction, dynamic: Boolean): Boolean =
+-        a.bands == b.bands && allowed(a, move) && allowed(b, move) &&
++        a.windowCapture == b.windowCapture && a.bands == b.bands && allowed(a, move) && allowed(b, move) &&
+             VisionPolicy.recheck(a.context, b.context, move) &&
+             VisualKey.distance(a.key, b.key) <= (if (dynamic) .135 else .065) &&
+diff --git a/app/src/main/java/app/gamelearner/agent/WatchSession.kt b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
+index c5aa16f..f5b5a0a 100644
+--- a/app/src/main/java/app/gamelearner/agent/WatchSession.kt
++++ b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
+@@ -301,5 +301,5 @@ internal class WatchSession(
+                     val context = reader.read(frame, settings.pace == 2)
+                     WatchScreen(ScreenFeatures.fromBitmap(frame.bitmap), ScreenFeatures.visualKey(frame.bitmap),
+-                        context, frame.bands, frame.capturedAt, readyAt)
++                        context, frame.bands, frame.capturedAt, readyAt, frame.windowCapture)
+                 }.getOrNull()
+                 main.post {
 diff --git a/app/src/main/java/app/gamelearner/agent/YarnFastScanner.kt b/app/src/main/java/app/gamelearner/agent/YarnFastScanner.kt
 index 47c05be..53dfb45 100644
 --- a/app/src/main/java/app/gamelearner/agent/YarnFastScanner.kt
@@ -817,6 +1226,88 @@ index f44ad25..f8e0c73 100644
 +
      private fun colorNear(b: Bitmap, x: Int, y: Int, color: String): Boolean {
          var hits = 0; var total = 0
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 8ef5dff..0e029ea 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -5,4 +5,6 @@
+     <string name="map_example">%1$d / %2$d  ·  %3$s  ·  %4$s  ·  %5$d ms\n%6$s</string>
+     <string name="session_title">%1$s  ·  %2$s\n%3$s</string>
++    <string name="capture_source">Capture source · %1$s</string>
++    <string name="recovery_attempts">%1$s\nRecovery attempts · %2$d</string>
+     <string name="session_results">%1$d progress  ·  %2$d failed  ·  %3$d unchanged  ·  %4$d unsure\n%5$s</string>
+     <string name="memory_loading">Loading game memory…</string>
+diff --git a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
+index 0485803..9237df9 100644
+--- a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
++++ b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
+@@ -11,4 +11,5 @@ import android.view.ViewGroup
+ import android.view.WindowManager
+ import app.gamelearner.access.restoreTouchPanel
++import app.gamelearner.access.CaptureSource
+ import android.widget.EditText
+ import app.gamelearner.agent.*
+@@ -61,4 +62,18 @@ class ConsoleUiTest {
+     }
+
++    @Test fun captureModeStaysWithItsGameAndDoesNotChangeInferenceSettings() {
++        val source=CaptureSource.DISPLAY
++        val another=GameProfiles.all.last().packageName
++        val prefs=Settings(app)
++        prefs.useGpu=true
++        prefs.setCaptureSource(target,source)
++        val reopened=Settings(app)
++        assertEquals(source,reopened.captureSource(target))
++        assertEquals(CaptureSource.AUTO,reopened.captureSource(another))
++        assertTrue(reopened.useGpu)
++        reopened.useGpu=false
++        assertEquals(source,reopened.captureSource(target))
++    }
++
+     @Test fun gameLimitsStayWithTheRunningGameAfterSwitchingProfiles() {
+         val prefs = Settings(app)
+diff --git a/app/src/test/java/app/gamelearner/access/CapturePolicyTest.kt b/app/src/test/java/app/gamelearner/access/CapturePolicyTest.kt
+new file mode 100644
+index 0000000..6ed3daa
+--- /dev/null
++++ b/app/src/test/java/app/gamelearner/access/CapturePolicyTest.kt
+@@ -0,0 +1,36 @@
++package app.gamelearner.access
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class CapturePolicyTest {
++    @Test fun onlyLargeGameSurfacesTriggerDisplayMode() {
++        for (type in listOf("android.view.SurfaceView","android.opengl.GLSurfaceView",
++                "android.view.TextureView","com.unity3d.player.UnityPlayer","org.godotengine.godot.GodotView")) {
++            assertTrue(type,CapturePolicy.renderer(type,95,72))
++            assertFalse(CapturePolicy.renderer(type,100,10))
++        }
++        assertFalse(CapturePolicy.renderer("android.widget.Button",98,90))
++        assertFalse(CapturePolicy.renderer("android.webkit.WebView",100,100))
++    }
++
++    @Test fun missingBoardStillDetectedWhenTheToolbarIsVisible() {
++        val pixels=IntArray(81){0xff135728.toInt()}
++        assertFalse(CapturePolicy.emptyCenter(pixels))
++        for (y in 1..6) for(x in 1..7) pixels[9*y+x]=0xff000000.toInt()
++        assertTrue(CapturePolicy.emptyCenter(pixels))
++        for (y in 1..6) for(x in 1..7) pixels[9*y+x]=0x00ffffff
++        assertTrue(CapturePolicy.emptyCenter(pixels))
++        assertFalse(CapturePolicy.emptyCenter(IntArray(8)))
++    }
++
++    @Test fun automaticCaptureRespectsGameAndManualSelection() {
++        assertTrue(CapturePolicy.tryDisplay(CaptureSource.AUTO,"yarn_combo",false,false))
++        assertTrue(CapturePolicy.tryDisplay(CaptureSource.AUTO,"custom",true,false))
++        assertTrue(CapturePolicy.tryDisplay(CaptureSource.AUTO,"custom",false,true))
++        assertFalse(CapturePolicy.tryDisplay(CaptureSource.AUTO,"custom",false,false))
++        assertTrue(CapturePolicy.tryDisplay(CaptureSource.DISPLAY,"custom",false,false))
++        assertFalse(CapturePolicy.tryDisplay(CaptureSource.WINDOW,"yarn_combo",true,true))
++        assertFalse(CapturePolicy.tryDisplay(CaptureSource.AUTO,"practice",true,true))
++    }
++}
 diff --git a/app/src/test/java/app/gamelearner/agent/ActivePlayTest.kt b/app/src/test/java/app/gamelearner/agent/ActivePlayTest.kt
 new file mode 100644
 index 0000000..262408f
@@ -1111,3 +1602,17 @@ index 0000000..f04b1b9
 +        } finally { f.bitmap.recycle() }
 +    }
 +}
+diff --git a/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt b/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt
+index 2e1e03e..5617968 100644
+--- a/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt
++++ b/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt
+@@ -31,4 +31,9 @@ class WatchVisionTest {
+     }
+
++    @Test fun guidedInputCannotCrossFromWindowToDisplayWithoutANewObservation() {
++        assertFalse(WatchPolicy.stable(frame,frame.copy(windowCapture=true),tap,true))
++        assertTrue(WatchPolicy.stable(frame,frame,tap,false))
++    }
++
+     @Test fun neverUsesAFrameFromAfterAPressOrAcrossSessions() {
+         val buffer = WatchBuffer()

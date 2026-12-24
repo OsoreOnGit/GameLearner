@@ -8,6 +8,12 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 2. Under **Settings → Play preferences**, enable **Learn automatically** and **Discover new controls and follow tutorials**. Keep **Review each suggested move** off for autonomous play. With review on, a suggestion waits until you tap **Do it** or **Skip**.
 3. Start **Play**. Supported buttons, movement instructions and the Combo Game solver work without a downloaded model. Add a local vision model for unfamiliar screens. Use **Watch me** to demonstrate controls the game does not label.
 
+### Check GPU-rendered games
+
+On Android 14 and later, **Games → Game graphics → Capture source** saves an individual selection for each game. **Automatic** can switch from a game-window screenshot to the visible display crop for Yarn, a detected drawing surface, an empty play area or repeated idle scans. Older devices use display capture. The display path hides GameLearner controls, checks the selected game window and crops to its bounds. It does not read private GPU buffers or override protected content.
+
+In **Check vision**, compare the actual still image with your game. On supported devices, **Use display** and **Use window** save your selection and refresh the paused preview. Try the display if the preview shows the interface without the moving game. Close the preview and press Play when the image looks correct. The Combo Game preview shows locally recognized spool targets and estimated space when it can read the board. Game graphics and GPU acceleration for the AI model have separate controls.
+
 ### Changes in 2.6.1
 
 - Careful mode continues to use the on-device spool scanner without a vision model. Play checks split conveyor counters, looks more closely at small numbers and can recognize a nearly cleared board. One confirmed empty rack slot can accommodate an independent spool. The solver checks color and number again before dispatch. The status explains which information or space is missing.
