@@ -1,4 +1,4 @@
-# GameLearner 2.6.1 Alpha — Active play and retries
+# GameLearner 2.7 Alpha — Autoplay and playlists
 
 GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game you permit it to control, enable accessibility, then use it only where automation is allowed. Vision and learning run on the phone.
 
@@ -6,7 +6,17 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 
 1. Select your game. For Combo Game’s Yarn Loop, keep its default goal to use the dedicated spool solver. The other similarly named titles have separate profiles.
 2. Under **Settings → Play preferences**, enable **Learn automatically** and **Discover new controls and follow tutorials**. Keep **Review each suggested move** off for autonomous play. With review on, a suggestion waits until you tap **Do it** or **Skip**.
-3. Start **Play**. Supported buttons, movement instructions and the Combo Game solver work without a downloaded model. Add a local vision model for unfamiliar screens. Use **Watch me** to demonstrate controls the game does not label.
+3. Start **Autoplay** on Home or **Play** in the floating panel. Supported buttons, movement instructions and the Combo Game solver work without a downloaded model. Add a local vision model for unfamiliar screens. Use **Watch me** to demonstrate controls the game does not label.
+
+### What’s new in 2.7
+
+- **Autoplay** works with enrolled games. It combines existing saved moves, the selected local vision model when available, and on-device proposals from the current screen. New controls include common sports, racing, combat and direction buttons. Visible tutorials can also point to two named objects for a drag. Ambiguous prompts, payments, ads and actions crossing restricted regions remain subject to the existing guards.
+- For **match-three** games, put “match 3” in the goal or game notes if the title does not say it. A small solver can recognize a settled regular grid of separated, strongly colored square tiles and find adjacent swaps that would make lines. It checks the board again immediately before moving. Irregular boards, special pieces and game-specific mechanics can require the local model or a demonstration.
+- **Playlists** automatically group executed gestures by game and session. Pause or stop Autoplay, then open Playlists on Home or Learning. Tap the date to switch runs. Replay, step, scrub or filter for progress or setbacks. Playback shows touch paths and timing on a scaled diagram with a shorter gap between moves. It cannot operate the game. Older sessions keep their text history.
+- **What I learned** summarizes assessed moves for the displayed game and goal. The latest 2,400 attempts from completed, learning-enabled sessions can affect the ranking of current controls. Sequences need results from two or more runs. Uncertain outcomes break chains and do not count as failures. Score and counter changes are observations and can have other causes. A progress count does not prove a game was mastered.
+- **Settings → Feedback** lets you turn sounds and haptics on or off and reduce animation. The floating panel shows recent outcomes, recalled moves and retries. Three bundled original interface cues play locally when the ringer is in normal mode. Haptics use Android’s system feedback preferences.
+
+Playlists are local Learning Lab history, including when learning is off. They contain normalized gestures, decision text, results and timing, without screen video. Clearing the selected game’s learning data removes its playlists. Existing learning backups do not include these replays. Autoplay cannot guarantee useful moves in every game, particularly with hidden or protected graphics, ambiguous objectives or fast real-time input. Use **Review each suggested move** when trying a new game.
 
 ### Check GPU-rendered games
 
@@ -87,7 +97,7 @@ When you press Play, GameLearner reads up to 12 completed learning runs for the 
 
 ## Build and checks
 
-The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Active play](patches/v261/active-play.patch) follows [Watch and Vision](patches/v26/watch-vision.patch), [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four screens under Robolectric, runs Android unit tests and lint, and checks the package name and version.
+The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Autoplay and playlists](patches/v27/game-playlists.patch) and three checked sound assets follow [Active play](patches/v261/active-play.patch), [Watch and Vision](patches/v26/watch-vision.patch), [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four tabs and playlist under Robolectric, runs Android unit tests and lint, and checks the package name and version.
 
 Pushes to `codex/**` run the checks with a temporary debug key. Only `main` builds the update with the original signing certificate and uploads the installable APK. The editable source archive can be opened in Android Studio. Use JDK 17, Android SDK 36 and Build Tools 35.0.0. From the extracted Android project run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
 
