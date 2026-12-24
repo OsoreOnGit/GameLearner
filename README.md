@@ -1,10 +1,19 @@
-# GameLearner 2.4 Alpha — Watch Me
+# GameLearner 2.5 Alpha — Game Dashboard
 
 GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game you permit it to control, enable accessibility, then use it only where automation is allowed. Vision and learning run on the phone.
 
+## Find your way around
+
+- **Home** opens Watch me, Play, Teach, Check vision and Practice. Tap the selected game to change it. The session card shows observed outcomes and recalled moves. The floating panel starts compact on a fresh installation. Drag its title to move it or tap **Tools** for more actions.
+- **Games** lets you search installed apps by title or package, enroll a game, change its goal, and set the session pace, duration and targets.
+- **Learning** shows totals for the game and a map of up to 80 recently added, confirmed controls for the current goal. Browse the examples using **Previous** and **Next**. Tap **All** to see the whole group. Portrait and landscape have separate maps. Dot positions are relative to the game window. No screenshot is needed.
+- **Settings** manages Android access, model downloads, play preferences, reduced motion and diagnostics. A model is optional for Watch. Use **Practice → Tools → Tap test** to check touch delivery.
+
+Watch now retains a failed save for retry while the service is running. A saved demonstration that matches a prior AI move updates the existing example and keeps its feedback. The app checks battery, temperature and session time again before sending a reviewed move.
+
 ## Learn from a play session
 
-1. Select the game and goal. In **Autonomous play**, use **Open game & watch me**. You can also choose **Expand controls → Watch me** in the game. Autonomous play pauses.
+1. Select the game and goal. On **Home**, use **Watch me**. You can also choose **Tools → Watch me** in the game. Autonomous play pauses.
 2. Play normally. **Watch** observes Android button clicks and long clicks. The counter shows distinct examples matched to a recent screen. Tap the heading to move the bar between the top and bottom, or drag it clear of game controls.
 3. If the counter stays at zero or you want to show swipes, tap **Guided**. A gold border marks the input area. Wait for **Ready**, then use one finger for up to 1.2 seconds. The app checks the screen and sends the move to the game after you lift. Wait for **Ready** again. Use **Watch** to return to passive observation.
 4. **Undo** removes the last distinct example from the lesson. It does not undo the move in the game. Choose **Save** once to confirm the whole lesson for this game and goal, or **Discard** to keep none of it. Press **Play** on the same goal to use saved examples. Enable **Review each suggested move** for the first run. Use **Wrong** to correct recalled moves.
@@ -17,8 +26,8 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 
 ## When the game looks fine but a control is missed
 
-1. In **Autonomous play**, choose **Careful** for small labels. Enable **Learn automatically**, **Discover new controls and follow tutorials** and **Review each suggested move** while testing.
-2. Open the selected game. In the floating panel choose **Expand controls → Check vision**. Play pauses. The preview shows the actual frame, capture method, size and recognition counts. It closes after 45 seconds and stays paused.
+1. In **Games**, choose **Careful** for small labels. In **Settings**, enable **Learn automatically**, **Discover new controls and follow tutorials** and **Review each suggested move** while testing.
+2. Choose **Home → Check vision** or use **Tools → Check vision**. Play pauses. The preview shows the actual frame, capture method, size and recognition counts. It closes after 45 seconds and stays paused.
 3. Tap the paused image at the missed control. The preview reports its position, the label it read or a message if it found nothing there. Preview taps never go to the game. Blue boxes show text. Gold boxes show possible controls, including native buttons and colored shapes. Green rings identify candidates from the free-control rules before checks against your previous outcomes. A model can see other game elements. A shape alone never authorizes a tap.
 4. Close the preview. Use **Teach** to demonstrate one missed tap, hold or swipe. A demonstration is saved only after the screen is checked again and Android reports the gesture completed. Press **Play** to resume. Use **Wrong** if a move was a bad choice.
 
@@ -51,7 +60,7 @@ When you press Play, GameLearner reads up to 12 completed learning runs for the 
 
 ## Build and checks
 
-The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Watch Me](patches/v24/watch.patch) applies after [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, runs Android unit tests and lint, and checks the package name and version.
+The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Game Dashboard](patches/v25/dashboard.patch) follows [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four screens under Robolectric, runs Android unit tests and lint, and checks the package name and version.
 
 Pushes to `codex/**` run the checks with a temporary debug key. Only `main` builds the update with the original signing certificate and uploads the installable APK. The editable source archive can be opened in Android Studio. Use JDK 17, Android SDK 36 and Build Tools 35.0.0. From the extracted Android project run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
 

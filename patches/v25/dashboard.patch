@@ -1,0 +1,2430 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index feca76d..ec0fc9f 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -12,6 +12,6 @@ android {
+         minSdk = 31
+         targetSdk = 35
+-        versionCode = 24
+-        versionName = "2.4.0-alpha"
++        versionCode = 25
++        versionName = "2.5.0-alpha"
+         ndk { abiFilters += listOf("arm64-v8a") }
+     }
+@@ -31,5 +31,12 @@ android {
+         resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
+     }
+-    testOptions { unitTests.isReturnDefaultValues = true }
++    testOptions {
++        unitTests.isReturnDefaultValues = true
++        unitTests.isIncludeAndroidResources = true
++        unitTests.all {
++            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
++            it.maxHeapSize = "1800m"
++        }
++    }
+ }
+
+@@ -43,4 +50,5 @@ dependencies {
+     implementation("com.google.mlkit:text-recognition:16.0.1")
+     implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
++    testImplementation("org.robolectric:robolectric:4.18")
+     testImplementation("junit:junit:4.13.2")
+     testImplementation("org.json:json:20240303")
+diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
+index af9a059..21a0cad 100644
+--- a/app/src/main/java/app/gamelearner/MainActivity.kt
++++ b/app/src/main/java/app/gamelearner/MainActivity.kt
+@@ -18,11 +18,16 @@ import android.view.Gravity
+ import android.view.View
+ import android.view.WindowInsets
+-import android.widget.AdapterView
+-import android.widget.ArrayAdapter
++import android.widget.ImageView
++import app.gamelearner.agent.ControlPoint
++import app.gamelearner.agent.DashboardPolicy
++import app.gamelearner.agent.LaunchMode
++import app.gamelearner.agent.SetupStep
++import app.gamelearner.ui.*
++import app.gamelearner.ui.Symbol
++import kotlin.math.roundToInt
+ import android.widget.Button
+ import android.widget.EditText
+ import android.widget.LinearLayout
+ import android.widget.ScrollView
+-import android.widget.Spinner
+ import android.widget.Switch
+ import android.widget.TextView
+@@ -42,21 +47,53 @@ class MainActivity : Activity() {
+     private lateinit var settings: Settings
+     private lateinit var content: LinearLayout
+-    private lateinit var scroll:ScrollView
+-    private lateinit var nav:LinearLayout
+-    private lateinit var engine:app.gamelearner.ui.EngineIndicator
+-    private val pages=ArrayList<Pair<Int,View>>()
+-    private val navButtons=ArrayList<TextView>()
+-    private var tab=0
++    private lateinit var scroll: ScrollView
++    private lateinit var nav: LinearLayout
++    private val pages = ArrayList<Pair<Int, View>>()
++    private val navButtons = ArrayList<TextView>()
++    private val navIcons = listOf(Symbol.HOME, Symbol.GAME, Symbol.CHART, Symbol.SETTINGS)
++    private val positions = IntArray(4)
++    private var tab = 0
++    private lateinit var pageTitle: TextView
+     private lateinit var statusText: TextView
+     private lateinit var modelText: TextView
+     private lateinit var memoryText: TextView
+     private lateinit var sessionText: TextView
+-    private var nextMemoryRefresh=0L
+-    private var memoryRefreshing=false
++    private lateinit var homeCard: LinearLayout
++    private lateinit var gamesCard: LinearLayout
++    private lateinit var readiness: LinearLayout
++    private lateinit var accessCard: LinearLayout
++    private lateinit var modelCard: LinearLayout
++    private lateinit var sessionCard: LinearLayout
++    private lateinit var sessionValues: List<TextView>
++    private lateinit var memoryValues: List<TextView>
++    private lateinit var track: OutcomeTrack
++    private lateinit var memoryGame: TextView
++    private lateinit var memoryNumbers: LinearLayout
++    private lateinit var mapCard: LinearLayout
++    private lateinit var map: ControlMap
++    private lateinit var mapSummary: TextView
++    private lateinit var mapDetail: TextView
++    private lateinit var turnMap: Button
++    private lateinit var mapNav: LinearLayout
++    private lateinit var stopButton: Button
++    private lateinit var paceLabel: TextView
++    private lateinit var limitsLabel: TextView
++    private val paceChoices = ArrayList<TextView>()
++    private val paceNames = listOf("Balanced", "Fast", "Careful")
++    private var mapped = emptyList<ControlPoint>()
++    private var allPoints = emptyList<ControlPoint>()
++    private var mapIndex = -1
++    private var landscapeMap = false
++    private var displayedSetup = ""
++    private var lastMemoryScope = ""
++    private var installedSelection = false
++    private var nextMemoryRefresh = 0L
++    private var memoryRefreshing = false
+     private lateinit var goalInput: EditText
+     private lateinit var enableButton: Button
+     private lateinit var downloadButton: Button
++    private lateinit var smallDownload: Button
+     private lateinit var cancelDownloadButton: Button
+-    private lateinit var spinner: Spinner
++    private var activeProfile = GameProfiles.all.first()
+     private val worker = Executors.newSingleThreadExecutor()
+     private val handler = Handler(Looper.getMainLooper())
+@@ -65,5 +102,5 @@ class MainActivity : Activity() {
+     private var importing = false
+     private var lastMemoryGame = ""
+-    private var memoryCount = "0 saved states"
++    private var memoryCount = ""
+     private var exportGame = ""
+     private var restoreGame = ""
+@@ -71,10 +108,12 @@ class MainActivity : Activity() {
+     private lateinit var library: GameLibrary
+     private var profiles: List<GameProfile> = GameProfiles.all
+-    private var changingProfiles=false
+-    private val backgroundColor = Color.rgb(11, 17, 28)
+-    private val accent = Color.rgb(118, 232, 212)
+-    private val muted = Color.rgb(156, 177, 198)
++    private val accent = Ink.mint
++    private val muted = Ink.soft
+     private val ticker = object : Runnable {
+-        override fun run() { if (resumed) { refresh(); handler.postDelayed(this, 1300) } }
++        override fun run() {
++            if (!resumed) return
++            refresh()
++            handler.postDelayed(this, if (PlayerService.instance?.inSession == true || ModelDownloadService.active) 1100L else 4000L)
++        }
+     }
+
+@@ -84,161 +123,400 @@ class MainActivity : Activity() {
+         library = GameLibrary(this)
+         profiles = library.profiles()
+-        if (!installed(settings.gamePackage)) {
+-            profiles.firstOrNull { installed(it.packageName) }?.let { settings.gamePackage = it.packageName }
+-        }
++        val pinned = profiles.firstOrNull { it.packageName == settings.gamePackage }
++        activeProfile = pinned?.takeIf { installed(it.packageName) } ?: profiles.firstOrNull { installed(it.packageName) }
++            ?: pinned ?: profiles.first()
++        settings.gamePackage = activeProfile.packageName
++        exportGame = savedInstanceState?.getString("exportGame").orEmpty()
++        restoreGame = savedInstanceState?.getString("restoreGame").orEmpty()
++        savedInstanceState?.getIntArray("positions")?.takeIf { it.size == 4 }?.copyInto(positions)
+         window.setDecorFitsSystemWindows(false)
+-        scroll = ScrollView(this).apply { setBackgroundColor(backgroundColor); isFillViewport = true }
+-        content = LinearLayout(this).apply {
+-            orientation = LinearLayout.VERTICAL
+-            setPadding(dp(22), dp(18), dp(22), dp(32))
++        scroll = ScrollView(this).apply {
++            setBackgroundColor(Ink.bg)
++            isFillViewport = true
++            isVerticalScrollBarEnabled = false
+         }
++        content = column().apply { setPadding(dp(18), dp(14), dp(18), dp(26)) }
+         scroll.addView(content)
+-        val shell=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(backgroundColor)}
+-        shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+-        nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setPadding(dp(8),dp(6),dp(8),dp(8));setBackgroundColor(Color.rgb(18,28,43))}
+-        shell.addView(nav,LinearLayout.LayoutParams(-1,-2))
+-        shell.setOnApplyWindowInsetsListener { view,insets ->
+-            val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+-            view.setPadding(bars.left,bars.top,bars.right,bars.bottom);insets
++        val shell = column().apply { setBackgroundColor(Ink.bg) }
++        shell.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
++        shell.addView(View(this).apply { setBackgroundColor(Ink.border) }, LinearLayout.LayoutParams(-1, dp(1)))
++        nav = row().apply { setPadding(dp(8), dp(6), dp(8), dp(6)); setBackgroundColor(Ink.panel) }
++        shell.addView(nav)
++        shell.setOnApplyWindowInsetsListener { view, insets ->
++            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
++            val space = ((resources.displayMetrics.widthPixels - bars.left - bars.right - dp(650)) / 2).coerceAtLeast(0)
++            view.setPadding(bars.left + space, bars.top, bars.right + space, bars.bottom)
++            insets
+         }
+         setContentView(shell)
+         buildInterface()
+-        listOf("Home","Games","Learning","Settings").forEachIndexed{i,label->
+-            val item=text(label,13f,muted,true).apply{gravity=Gravity.CENTER;minHeight=dp(50);isClickable=true;isFocusable=true;setOnClickListener{showTab(i,true)}}
+-            navButtons.add(item);nav.addView(item,LinearLayout.LayoutParams(0,-2,1f))
++        listOf("Home", "Games", "Learning", "Settings").forEachIndexed { i, label ->
++            val item = text(label, 11.5f, muted, true).apply {
++                gravity = Gravity.CENTER
++                setPadding(0, dp(6), 0, dp(6))
++                minHeight = dp(56)
++                compoundDrawablePadding = dp(3)
++                isFocusable = true
++                tag = "nav-$i"
++                setOnClickListener { showTab(i, true) }
++            }
++            navButtons.add(item)
++            nav.addView(item, weight())
+         }
+-        showTab(savedInstanceState?.getInt("tab",0)?:0,false)
++        showTab(savedInstanceState?.getInt("tab", 0) ?: 0, false)
++    }
++
++    override fun onResume() {
++        super.onResume()
++        lastMemoryGame = ""
++        displayedSetup = ""
++        rebuildSelection()
++        resumed = true
++        handler.removeCallbacks(ticker)
++        handler.post(ticker)
++    }
++
++    override fun onPause() {
++        saveGoal()
++        resumed = false
++        handler.removeCallbacks(ticker)
++        super.onPause()
+     }
+
+-    override fun onResume() { super.onResume(); lastMemoryGame = ""; resumed = true; handler.post(ticker) }
+-    override fun onPause() { saveGoal(); resumed = false; handler.removeCallbacks(ticker); super.onPause() }
+     override fun onDestroy() {
+         worker.shutdown()
+-        handler.removeCallbacksAndMessages(null); super.onDestroy()
++        handler.removeCallbacksAndMessages(null)
++        super.onDestroy()
++    }
++
++    override fun onSaveInstanceState(outState: Bundle) {
++        saveGoal()
++        positions[tab] = scroll.scrollY
++        outState.putIntArray("positions", positions)
++        outState.putInt("tab", tab)
++        outState.putString("exportGame", exportGame)
++        outState.putString("restoreGame", restoreGame)
++        super.onSaveInstanceState(outState)
+     }
+
+-    override fun onSaveInstanceState(outState:Bundle){outState.putInt("tab",tab);super.onSaveInstanceState(outState)}
+-    private fun showTab(index:Int,animate:Boolean){
+-        tab=index.coerceIn(0,3)
+-        pages.forEach{(page,view)->view.visibility=if(page==tab)View.VISIBLE else View.GONE}
+-        navButtons.forEachIndexed{i,v->
+-            v.setTextColor(if(i==tab)accent else muted)
+-            v.background=GradientDrawable().apply{setColor(if(i==tab)Color.rgb(31,57,66) else Color.TRANSPARENT);cornerRadius=dp(12).toFloat()}
+-            v.isSelected=i==tab
++    private fun showTab(index: Int, animate: Boolean, anchor: View? = null) {
++        if (animate) {
++            positions[tab] = if (tab == index) 0 else scroll.scrollY
++            saveGoal()
++            goalInput.clearFocus()
++            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
++                .hideSoftInputFromWindow(content.windowToken, 0)
++        }
++        tab = index.coerceIn(0,3)
++        pageTitle.text = listOf("GameLearner", "My games", "Learning", "Settings")[tab]
++        pages.forEach { (page, view) -> view.visibility = if (page == tab) View.VISIBLE else View.GONE }
++        navButtons.forEachIndexed { i, v ->
++            val color = if (i == tab) accent else muted
++            v.setTextColor(color)
++            v.setCompoundDrawablesWithIntrinsicBounds(null, icon(navIcons[i], color, 21), null, null)
++            v.background = Ink.ink(if (i == tab) 0xff1e3b3c.toInt() else Color.TRANSPARENT, dp(16))
++            v.isSelected = i == tab
+         }
+-        scroll.scrollTo(0,0)
+-        content.animate().cancel();content.alpha=1f;content.translationY=0f
+-        if(animate&&!settings.reduceMotion&&android.animation.ValueAnimator.areAnimatorsEnabled()){
+-            content.alpha=.65f;content.translationY=dp(6).toFloat();content.animate().alpha(1f).translationY(0f).setDuration(170).start()
++        if (tab == 2) nextMemoryRefresh = 0
++        refresh()
++        scroll.post { if (tab == index) scroll.scrollTo(0, anchor?.let { (it.top - dp(12)).coerceAtLeast(0) } ?: positions[tab]) }
++        content.animate().cancel()
++        content.alpha = 1f
++        content.translationY = 0f
++        if (animate && !settings.reduceMotion && android.animation.ValueAnimator.areAnimatorsEnabled()) {
++            content.alpha = .65f
++            content.translationY = dp(5).toFloat()
++            content.animate().alpha(1f).translationY(0f).setDuration(150).start()
+         }
+     }
+-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+-    private fun installed(pkg: String): Boolean = runCatching { packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+-    private fun selected(): GameProfile = profiles.getOrElse(spinner.selectedItemPosition) { profiles.first() }
++
++    private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
++    private fun installed(pkg: String) = runCatching { packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
++    private fun selected() = activeProfile
+     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+-    private fun text(value: String, size: Float = 15f, color: Int = Color.WHITE, bold: Boolean = false) =
++    private fun weight(f: Float = 1f) = LinearLayout.LayoutParams(0, -2, f)
++    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++    private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
++    private fun icon(s: Symbol, color: Int, size: Int = 20) = Mark(s, color, dp(size))
++    private fun text(value: String, size: Float = 15f, color: Int = Ink.paper, bold: Boolean = false) =
+         TextView(this).apply {
+-            text = value; textSize = size; setTextColor(color)
+-            setLineSpacing(dp(3).toFloat(), 1f)
+-            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+-        }
+-    private fun section(title: String, subtitle: String, page:Int=0): LinearLayout {
+-        val card = LinearLayout(this).apply {
+-            orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(18))
+-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.rgb(26,39,57),Color.rgb(18,28,43))).apply { cornerRadius=dp(22).toFloat();setStroke(dp(1),Color.rgb(43,61,80)) }
+-        }
+-        card.addView(text(title, 19f, Color.WHITE, true))
+-        card.addView(text(subtitle, 13f, muted).apply { setPadding(0, dp(7), 0, dp(13)) })
+-        content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(15) })
+-        pages.add(page to card)
+-        return card
+-    }
+-    private fun button(label: String, primary: Boolean = false, onClick: () -> Unit): Button = Button(this).apply {
+-        text = label; textSize = 14f; isAllCaps = false
+-        setTextColor(if (primary) backgroundColor else Color.WHITE)
+-        background = GradientDrawable().apply {
+-            setColor(if (primary) accent else Color.rgb(36, 52, 72))
+-            cornerRadius = dp(12).toFloat()
+-        }
+-        minHeight = dp(51); setPadding(dp(14), dp(8), dp(14), dp(8))
+-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) }
+-        setOnClickListener { onClick() }
++            text = value
++            textSize = size
++            setTextColor(color)
++            setLineSpacing(dp(2).toFloat(), 1f)
++            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++        }
++    private fun heading(s: String) = text(s, 19f, Ink.paper, true).apply {
++        letterSpacing = -.015f
++        isAccessibilityHeading = true
++    }
++    private fun badge(s: String, color: Int = accent) = text(s, 11f, color, true).apply {
++        letterSpacing = .07f
++        background = Ink.panel((color and 0x00ffffff) or 0x1b000000, dp(9))
++        setPadding(dp(10), dp(5), dp(10), dp(5))
++    }
++    private fun pageView(page: Int, view: View, gap: Int = 16) {
++        content.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(gap) })
++        pages.add(page to view)
++    }
++    private fun card() = column().apply {
++        setPadding(dp(16), dp(16), dp(16), dp(16))
++        background = Ink.panel(Ink.panel, dp(21), dp(1))
++    }
++    private fun section(title: String, subtitle: String = "", page: Int = 0): LinearLayout {
++        val block = card()
++        if (title.isNotEmpty()) block.addView(heading(title))
++        if (subtitle.isNotEmpty()) block.addView(note(subtitle))
++        pageView(page, block)
++        return block
++    }
++    private fun note(s: String) = text(s, 13f, muted).apply { setPadding(0, dp(6), 0, dp(7)) }
++    private fun button(label: String, primary: Boolean = false, symbol: Symbol? = null, onClick: () -> Unit): Button =
++        Button(this).apply {
++            text = label
++            textSize = 14f
++            isAllCaps = false
++            setTextColor(if (primary) Ink.deep else Ink.paper)
++            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++            background = Ink.ink(if (primary) accent else Ink.lifted, dp(14))
++            minimumHeight = dp(50)
++            minHeight = dp(50)
++            minimumWidth = 0
++            minWidth = 0
++            setPadding(dp(12), dp(9), dp(12), dp(9))
++            if (symbol != null) {
++                setCompoundDrawablesRelativeWithIntrinsicBounds(icon(symbol, if (primary) Ink.deep else accent, 19), null, null, null)
++                compoundDrawablePadding = dp(5)
++            }
++            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) }
++            setOnClickListener { onClick() }
++        }
++    private fun pair(parent: LinearLayout, first: View, second: View) {
++        val actions = row()
++        actions.addView(first, weight().apply { marginEnd = dp(5) })
++        actions.addView(second, weight().apply { marginStart = dp(5) })
++        parent.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+     }
+     private fun toggle(label: String, checked: Boolean, change: (Boolean) -> Unit): Switch = Switch(this).apply {
+-        text = label; textSize = 14f; setTextColor(Color.WHITE); isChecked = checked
+-        setPadding(0, dp(13), 0, dp(13)); minimumHeight = dp(52)
++        text = label
++        textSize = 14f
++        setTextColor(Ink.paper)
++        isChecked = checked
++        switchPadding = dp(12)
++        setPadding(0, dp(12), 0, dp(12))
++        minimumHeight = dp(52)
+         setOnCheckedChangeListener { _, value -> change(value) }
+     }
++    private fun linkRow(symbol: Symbol, title: String, subtitle: String, color: Int = accent, action: () -> Unit): LinearLayout {
++        val body = row().apply {
++            minimumHeight = dp(64)
++            background = Ink.ink(Color.TRANSPARENT, dp(12))
++            isFocusable = true
++            setOnClickListener { action() }
++        }
++        body.addView(ImageView(this).apply {
++            setImageDrawable(icon(symbol, color))
++            background = Ink.panel((color and 0x00ffffff) or 0x19000000, dp(12))
++            setPadding(dp(9),dp(9),dp(9),dp(9))
++        }, LinearLayout.LayoutParams(dp(38), dp(38)))
++        val desc = column().apply {
++            setPadding(dp(12), dp(8), dp(8), dp(8))
++            addView(text(title, 15f, Ink.paper, true))
++            if (subtitle.isNotBlank()) addView(text(subtitle, 12.5f, muted))
++        }
++        body.addView(desc, weight())
++        body.addView(ImageView(this).apply { setImageDrawable(icon(Symbol.NEXT, muted, 16)) })
++        return body
++    }
++    private fun metrics(block: LinearLayout, vararg names: String): List<TextView> {
++        val values = row()
++        val list = names.mapIndexed { i, name ->
++            val number = text("—", 23f, listOf(accent,Ink.violet,Ink.blue)[i], true)
++            val group = column().apply { addView(number); addView(text(name, 12f, muted)) }
++            values.addView(group, weight())
++            number
++        }
++        block.addView(values, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12); bottomMargin = dp(8) })
++        return list
++    }
+
+     private fun buildInterface() {
+-        content.addView(text("GAMELEARNER  /  2.4 WATCH ME", 12f, accent, true))
+-        content.addView(text("Command center", 36f, Color.WHITE, true).apply {
+-            setPadding(0, dp(15), 0, dp(10))
+-        })
+-        content.addView(text("Private, on-device vision. Adaptive decisions. Continuous play.", 16f, muted))
+-        val device = getSystemService(ActivityManager::class.java)
+-        val info = ActivityManager.MemoryInfo().also { device.getMemoryInfo(it) }
+-        content.addView(text(Build.MODEL + "  ·  " + (info.totalMem / 1_073_741_824.0).toInt() + " GB RAM", 12f, accent).apply {
+-            setPadding(0, dp(12), 0, dp(5))
+-        })
++        val top = row()
++        top.addView(ImageView(this).apply { setImageDrawable(icon(Symbol.GAME, accent, 31)) })
++        pageTitle = text("GameLearner", 24f, Ink.paper, true).apply {
++            setPadding(dp(10),0,dp(6),0)
++            letterSpacing = -.025f
++            isAccessibilityHeading = true
++        }
++        top.addView(pageTitle, weight())
++        top.addView(badge("2.5 ALPHA", Ink.violet))
++        content.addView(top)
+
+-        val live=section("Session dashboard","Live decisions and outcomes. Counters reset when a new game session is opened.")
+-        engine=app.gamelearner.ui.EngineIndicator(this)
+-        live.addView(engine,LinearLayout.LayoutParams(-1,dp(146)))
+-        sessionText=text("No session started",14f,accent,true)
+-        live.addView(sessionText)
+-        statusText = text("",13f,muted).apply{setPadding(0,dp(12),0,dp(4))}
+-        live.addView(statusText)
+-        live.addView(button("Start selected game",true){begin(true)})
+-        live.addView(button("Stop active session"){PlayerService.instance?.stopPlaying()})
+-        live.addView(button("Copy diagnostics"){
+-            val report="GameLearner 2.4 Watch Me\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
+-                "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
+-                "Controls: ${PlayerService.instance!=null}\nStatus: ${PlayerService.status}\n"+
+-                SessionMonitor.snapshot.summary()+"\nMemory: "+memoryCount
+-            getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(
+-                android.content.ClipData.newPlainText("GameLearner diagnostics",report))
+-            toast("Diagnostics copied. No screenshots or model files included.")
+-        })
+-        val game = section("01  Choose a game", "Each game keeps its own goal and learning memory.",1)
+-        spinner = Spinner(this)
+-        val labels = profiles.map { it.title + if (installed(it.packageName)) "  • installed" else "  • not installed" }
+-        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, labels) {
+-            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+-                return (super.getView(position, convertView, parent) as TextView).apply {
+-                    setTextColor(Color.WHITE); textSize = 14f; setPadding(0, dp(12), 0, dp(12))
+-                }
++        homeCard = column().apply {
++            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
++                0xff173738.toInt(), 0xff192839.toInt(), 0xff272546.toInt())).apply {
++                cornerRadius = dp(24).toFloat()
++                setStroke(dp(1), 0xff375060.toInt())
+             }
++            setPadding(dp(16),dp(8),dp(16),dp(16))
+         }
+-        spinner.adapter = adapter
+-        spinner.setSelection(profiles.indexOfFirst { it.packageName == settings.gamePackage }.coerceAtLeast(0))
+-        game.addView(spinner)
+-        game.addView(button("Add installed game",true){addGame()})
+-        game.addView(button("Edit / remove custom game"){editGame()})
+-        game.addView(text("Add a third-party game you choose. Unknown games use the adaptive engine; only enrolled games are controlled.",12f,muted))
+-        game.addView(text("Goal", 12f, accent, true).apply { setPadding(0, dp(10), 0, 0) })
++        pageView(0,homeCard)
++        sessionCard = section("")
++        sessionText = text("",15f,Ink.paper,true)
++        sessionCard.addView(sessionText)
++        sessionValues = metrics(sessionCard, "Moves", "Recalled", "Wins")
++        track = OutcomeTrack(this)
++        sessionCard.addView(track, LinearLayout.LayoutParams(-1,dp(7)).apply { topMargin = dp(5) })
++        statusText = note("")
++        sessionCard.addView(statusText)
++        stopButton = button("Stop session",symbol=Symbol.STOP) { PlayerService.instance?.stopPlaying(); refresh() }
++        sessionCard.addView(stopButton)
++
++        pageView(0,heading("Quick tools"),21)
++        val tools = row()
++        fun tile(symbol: Symbol, label: String, color: Int, action: () -> Unit) {
++            val item = text(label,13f,Ink.paper,true).apply {
++                gravity = Gravity.CENTER
++                background = Ink.ink(Ink.panel,dp(17))
++                setCompoundDrawablesWithIntrinsicBounds(null,icon(symbol,color,25),null,null)
++                compoundDrawablePadding = dp(8)
++                setPadding(dp(2),dp(14),dp(2),dp(14))
++                minimumHeight = dp(86)
++                isFocusable = true
++                setOnClickListener { action() }
++            }
++            tools.addView(item,weight().apply { if (tools.childCount > 0) marginStart = dp(9) })
++        }
++        tile(Symbol.HAND,"Teach",Ink.violet) { launch(LaunchMode.TEACH) }
++        tile(Symbol.SCAN,"Check vision",Ink.blue) { launch(LaunchMode.VISION) }
++        tile(Symbol.TARGET,"Practice",Ink.amber) { practice() }
++        pageView(0,tools,10)
++        readiness = section("")
++        pageView(0,linkRow(Symbol.INFO,"How Watch works","Capture several moves in one lesson",Ink.violet) {
++            AlertDialog.Builder(this).setTitle("Learn while you play")
++                .setMessage("Choose Watch me and play normally. Watch can see button presses that the game exposes to Android.\n\nIf the count stays at zero, tap Guided. Wait for Ready before each one-finger tap, hold or swipe. Guided repeats the move after you lift.\n\nUndo removes the last example. Save keeps the batch for this goal. Discard forgets it. Open Learning to inspect the controls.\n\nKeep private information off screen. Only watch gameplay. GameLearner keeps examples on this device without saving screenshots or video.")
++                .setPositiveButton("Got it",null).show()
++        },8)
++        gamesCard = section("",page=1)
++        val goal = section("Game goal", "Changes save automatically. Each goal has its own move history.",1)
+         goalInput = EditText(this).apply {
+-            setText(settings.goal); textSize = 15f; setTextColor(Color.WHITE)
+-            setHintTextColor(muted); hint = "What should it achieve?"
+-            minLines = 2; maxLines = 4; gravity = Gravity.TOP
+-        }
+-        game.addView(goalInput)
+-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+-            override fun onNothingSelected(parent: AdapterView<*>?) {}
+-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+-                if(changingProfiles || position !in profiles.indices)return
+-                val next = profiles[position].packageName
+-                if (next != settings.gamePackage) {
+-                    saveGoal(); settings.gamePackage = next; goalInput.setText(settings.goal)
+-                    lastMemoryGame = ""; refresh()
++            setText(settings.goal)
++            setTextColor(Ink.paper)
++            setHintTextColor(muted)
++            hint = "Describe the objective"
++            tag = "game-goal"
++            textSize = 15f
++            minLines = 3
++            maxLines = 7
++            gravity = Gravity.TOP or Gravity.START
++            background = Ink.panel(Ink.bg,dp(14),dp(1))
++            setPadding(dp(13),dp(12),dp(13),dp(12))
++            filters = arrayOf(android.text.InputFilter.LengthFilter(500))
++        }
++        goal.addView(goalInput)
++        pair(goal, button("Reset goal") { goalInput.setText(selected().defaultGoal); saveGoal() },
++            button("Done",true,Symbol.CHECK) { showTab(0,true) })
++        val pace = section("Session pace",page=1)
++        val choices = row().apply { background = Ink.panel(Ink.bg,dp(13)); setPadding(dp(4),dp(4),dp(4),dp(4)) }
++        paceNames.forEachIndexed { i,name ->
++            val choice = text(name,13f,Ink.paper,true).apply {
++                gravity = Gravity.CENTER
++                minimumHeight = dp(48)
++                isFocusable = true
++                tag = "pace-$i"
++                setOnClickListener { settings.pace = i; updateLimits() }
++            }
++            paceChoices.add(choice)
++            choices.addView(choice,weight())
++        }
++        pace.addView(choices,LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(11) })
++        paceLabel = note("")
++        pace.addView(paceLabel)
++        limitsLabel = text("",14f,Ink.blue,true)
++        pace.addView(limitsLabel)
++        pair(pace,button("Duration",symbol=Symbol.CLOCK) { durationDialog() },
++            button("Targets",symbol=Symbol.TARGET) { editTargets() })
++        val summary = section("",page=2)
++        memoryGame = heading("")
++        summary.addView(memoryGame)
++        memoryNumbers = column()
++        summary.addView(memoryNumbers)
++        memoryValues = metrics(memoryNumbers,"States","Watched","Positive")
++        memoryText = note("")
++        summary.addView(memoryText)
++        summary.addView(button("Open Learning Lab",true,Symbol.CHART) { showLearningLab() })
++        mapCard = section("Control map",page=2)
++        mapSummary = note("")
++        mapCard.addView(mapSummary)
++        map = ControlMap(this).apply { tag = "control-map" }
++        mapCard.addView(map,LinearLayout.LayoutParams(-1,dp(240)))
++        mapDetail = note("")
++        mapCard.addView(mapDetail)
++        mapNav = row()
++        fun mapButton(label: String, step: Int) {
++            val b = button(label) {
++                if (mapped.isNotEmpty()) {
++                    mapIndex = when {
++                        step == 0 -> -1
++                        mapIndex == -1 && step < 0 -> mapped.lastIndex
++                        else -> (mapIndex + step + mapped.size) % mapped.size
++                    }
++                    drawMap()
+                 }
+             }
++            mapNav.addView(b,weight(if (step == 0) .7f else 1f).apply { if (mapNav.childCount>0) marginStart=dp(6) })
+         }
+-
+-        val controls = section("02  Enable game controls", "Android asks you to enable screen reading and touch control. The floating Stop button ends a session.",3)
++        mapButton("Previous",-1)
++        mapButton("All",0)
++        mapButton("Next",1)
++        mapCard.addView(mapNav)
++        turnMap = button("Switch orientation") { landscapeMap = !landscapeMap; groupMap() }
++        mapCard.addView(turnMap)
++        groupMap()
++        val learning = section("Memory backups","Backups include moves, ratings and automatic scores for this game. Run history and tutorial clues stay on your phone.",2)
++        learning.addView(button("Export memory",symbol=Symbol.UPLOAD) {
++            saveGoal(); exportGame = selected().packageName
++            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
++                type = "application/json"; addCategory(Intent.CATEGORY_OPENABLE)
++                putExtra(Intent.EXTRA_TITLE, "GameLearner-memory.json")
++            }, 11)
++        })
++        learning.addView(button("Restore memory",symbol=Symbol.DOWNLOAD){
++            if (protectLesson()) return@button
++            if(restoringMemory){toast("A restore is already in progress.");return@button}
++            restoreGame=selected().packageName
++            AlertDialog.Builder(this).setTitle("Merge a memory backup?")
++                .setMessage("Use a GameLearner backup you trust for this exact game. Existing evidence is kept; duplicate evidence is not added repeatedly.")
++                .setPositiveButton("Select backup"){_,_->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
++                    type="application/json";addCategory(Intent.CATEGORY_OPENABLE)
++                },12)}.setNegativeButton("Cancel",null).show()
++        })
++        learning.addView(button("Clear this game's memory",symbol=Symbol.TRASH) {
++            val pkg = selected().packageName
++            AlertDialog.Builder(this).setTitle("Clear memory and run history?").setMessage(
++                "This removes examples, ratings, tutorial clues and Learning Lab history for " + selected().title + " across all goals. The game itself is unaffected."
++            ).setPositiveButton("Clear") { _, _ ->
++                if (protectLesson()) return@setPositiveButton
++                PlayerService.instance?.stopPlaying()
++                worker.execute {
++                    val cleared = runCatching {
++                        app.gamelearner.agent.LearningLab(this).use { it.clear(pkg) }
++                        ExperienceStore(this).use { it.delete(pkg) }
++                        app.gamelearner.agent.TutorialMemory(this).clear(pkg)
++                    }
++                    runOnUiThread {
++                        if (isDestroyed || isFinishing) return@runOnUiThread
++                        lastMemoryGame = ""
++                        refresh()
++                        toast(if (cleared.isSuccess) "Game memory cleared." else "Could not clear all game memory. Please retry.")
++                    }
++                }
++            }.setNegativeButton("Cancel", null).show()
++        })
++        accessCard = section("Game controls", "Enable GameLearner in Android Accessibility to read the game screen and send moves.",3)
+         enableButton = button("Enable controls") {
+             AlertDialog.Builder(this).setTitle("Screen and touch access").setMessage(
+                 "GameLearner uses Android Accessibility to view the selected game and perform taps and swipes. " +
+-                    "Gameplay images are processed on this phone and are not uploaded. " +
++                    "Watch can observe game clicks. Guided mode forwards your gestures after you lift. Gameplay images are processed on this phone and are not uploaded. " +
+                     "Enable GameLearner controls in Android Settings, then return here. " +
+                     "You can turn the service off in Settings at any time."
+@@ -247,15 +525,16 @@ class MainActivity : Activity() {
+             }.setNegativeButton("Cancel", null).show()
+         }
+-        controls.addView(enableButton)
++        accessCard.addView(enableButton)
+
+-        val model = section("03  Add the local brain", "One model download; no paid AI API. Start with Gemma 4 E2B on the S26 Ultra.",3)
++        val model = section("Local model","Optional for Watch and practice. Add a model for decisions on unfamiliar screens.",3)
++        modelCard = model
+         modelText = text("", 13f, accent)
+         model.addView(modelText)
+-        downloadButton = button("Download Gemma 4 E2B · 2.59 GB") {
++        downloadButton = button("Gemma 4 E2B · 2.59 GB",symbol=Symbol.DOWNLOAD) {
+             if (importing || ModelDownloadService.active) return@button
+             AlertDialog.Builder(this).setTitle("Download the local model?").setMessage(
+                 "Downloads 2.59 GB from the publisher's public Hugging Face files. Use Wi-Fi if needed. " +
+                     "Leave room for the model and runtime cache. Screenshots remain on your phone. " +
+-                    "This general vision model has not been trained or verified to beat either game."
++                    "Results depend on the game and device."
+             ).setPositiveButton("Download") { _, _ ->
+                 if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+@@ -267,8 +546,8 @@ class MainActivity : Activity() {
+         }
+         model.addView(downloadButton)
+-        model.addView(button("Download faster SmolVLM2 · 363 MB") {
++        smallDownload = button("SmolVLM2 · 363 MB",symbol=Symbol.DOWNLOAD) {
+             if (importing || ModelDownloadService.active) { toast("Finish the active transfer first."); return@button }
+             AlertDialog.Builder(this).setTitle("Try smaller local model?").setMessage(
+-                "SmolVLM2 is much smaller; it may respond faster but may make weaker game decisions. " +
++                "SmolVLM2 is smaller. It may respond faster but may make weaker game decisions. " +
+                     "The downloaded Gemma model is not deleted. You can import or select it again later."
+             ).setPositiveButton("Download") { _, _ ->
+@@ -279,5 +558,6 @@ class MainActivity : Activity() {
+                 refresh()
+             }.setNegativeButton("Cancel", null).show()
+-        })
++        }
++        model.addView(smallDownload)
+         cancelDownloadButton = button("Cancel download") { ModelDownloadService.cancel(this) }
+         model.addView(cancelDownloadButton)
+@@ -288,4 +568,5 @@ class MainActivity : Activity() {
+             if (installedModels.isEmpty()) { toast("No catalog model is downloaded yet."); return@button }
+             AlertDialog.Builder(this).setTitle("Choose local model").setItems(installedModels.map { it.displayName }.toTypedArray()) { _, index ->
++                if (protectLesson()) return@setItems
+                 PlayerService.instance?.stopPlaying()
+                 val spec = installedModels[index]
+@@ -295,5 +576,5 @@ class MainActivity : Activity() {
+             }.show()
+         })
+-        model.addView(button("Import an image + text .litertlm model") {
++        model.addView(button("Import a .litertlm vision model") {
+             if (importing || ModelDownloadService.active) { toast("Finish or cancel the current transfer first."); return@button }
+             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+@@ -309,115 +590,35 @@ class MainActivity : Activity() {
+             settings.unpinModel(selected().packageName);refresh()
+         })
+-        model.addView(toggle("Reduce motion",settings.reduceMotion){settings.reduceMotion=it;refresh()})
+-        model.addView(text("GPU is the starting choice for your phone. If model loading fails, try CPU or a different compatible vision model.", 12f, muted))
+-
+-        val play = section("04  Autonomous play", "Learns from observed outcomes; teaching and manual feedback are optional.",1)
++        model.addView(note("If the model fails to load, turn off GPU acceleration or switch to a different model."))
++        val play = section("Play preferences",page=3)
+         play.addView(toggle("Review each suggested move", settings.reviewActions) { settings.reviewActions = it })
+         play.addView(toggle("Learn automatically", settings.autoLearning) { settings.autoLearning = it })
+         play.addView(text("Compares results across completed runs for the same game and goal. Runs with learning off stay out of that comparison.",12f,muted))
+         play.addView(toggle("Adaptive strategy audits",settings.adaptiveAudits){settings.adaptiveAudits=it})
+-        play.addView(text("Weak remembered moves are checked more often; reliable moves can reduce AI calls.",12f,muted))
++        play.addView(text("Weak remembered moves are checked more often. Reliable moves can reduce AI calls.",12f,muted))
+         play.addView(toggle("Discover new controls and follow tutorials",settings.discoverControls){settings.discoverControls=it})
+-        play.addView(text("Reads game text, follows visible instructions and tests distinct grounded actions. No random taps, purchases or ads.",12f,muted))
++        play.addView(text("Reads game text, follows visible instructions and tests distinct grounded actions. Safety checks can miss unfamiliar screens. Use review for new games.",12f,muted))
+         play.addView(toggle("Explore proven alternative moves",settings.exploreStrategies){settings.exploreStrategies=it})
+         play.addView(toggle("Low battery protection",settings.protectBattery){settings.protectBattery=it})
+-        play.addView(button("Session targets & battery threshold"){editTargets()})
+         play.addView(toggle("Start with compact controls",settings.compactControls){settings.compactControls=it})
+-        play.addView(text("Performance profile",13f,accent,true))
+-        val pace=Spinner(this)
+-        pace.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,
+-            listOf("Balanced · fast vision + AI","Fast · shorter waits","Careful · detailed vision + longer waits"))
+-        pace.setSelection(settings.pace)
+-        pace.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+-            override fun onNothingSelected(parent:AdapterView<*>?){}
+-            override fun onItemSelected(parent:AdapterView<*>?,view:View?,pos:Int,id:Long){settings.pace=pos}
+-        }
+-        play.addView(pace)
+-        play.addView(text("Missing a control? Try Careful for small text. In the game, expand the controls and tap Check vision to pause and see detected labels and targets. Close the preview, then use Teach to show a move or Play to resume.", 12f, muted))
+-        play.addView(text("Device heat protection is automatic. Fast vision is used only when the known Yarn layout can be verified.",12f,muted))
+-        play.addView(text("Review is optional. When off, successful recalled moves and new AI decisions run automatically. Stop ends the session.", 12f, muted))
+-        val timeRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+-        timeRow.addView(text("Session length", 14f), LinearLayout.LayoutParams(0, -2, 1f))
+-        val lengths = listOf(0, 5, 10, 20, 30, 60, 120)
+-        val timeSpinner = Spinner(this)
+-        timeSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, lengths.map { if (it == 0) "Unlimited" else "$it min" })
+-        timeSpinner.setSelection(lengths.indexOf(settings.minutes).coerceAtLeast(0))
+-        timeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+-            override fun onNothingSelected(parent: AdapterView<*>?) {}
+-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) { settings.minutes = lengths[pos] }
+-        }
+-        timeRow.addView(timeSpinner); play.addView(timeRow)
+-        play.addView(button("Open game & start", true) { begin(true) })
+-        play.addView(text("If game recognition is uncertain, the panel shows the detected and expected package. The session waits without touching other apps. Use the practice panel's Tap test to test input without AI or capture.", 12f, muted))
+-        play.addView(button("Open game & watch me", true) { begin(false, watch = true) })
+-        play.addView(text("Play normally. Watch learns Android button presses. If the counter stays at zero, tap Guided for a gold border. Guided sends each one-finger tap, hold or swipe after you lift. Wait for Ready. Undo removes the last example. Save confirms the batch for this goal. Discard forgets it.", 13f, muted))
+-        play.addView(text("Only watch gameplay. Leave watch mode before entering private information. Changing apps or opening a restricted screen stops observation. No screenshots or video are saved.", 12f, muted))
+-        play.addView(button("Open game & teach a move") { begin(false) })
+-        play.addView(button("Stop session") { PlayerService.instance?.stopPlaying() })
+-
+-        val learning = section("Learning memory", "Per-game visual descriptors, actions, automatic outcomes and corrections stay on your phone, including between restarts.",2)
+-        memoryText = text("", 13f, accent); learning.addView(memoryText)
+-        learning.addView(button("Test capture & touch (no AI required)") {
+-            val service = PlayerService.instance
+-            if (service == null) { toast("Enable GameLearner controls first."); return@button }
+-            saveGoal()
+-            service.begin(PRACTICE, PRACTICE.defaultGoal, true)
+-        })
+-        learning.addView(text("Backups contain examples, ratings and automatic scores. Run history and tutorial clues stay on this device.",12f,muted))
+-        learning.addView(button("Export this game's memory") {
+-            saveGoal(); exportGame = selected().packageName
+-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+-                type = "application/json"; addCategory(Intent.CATEGORY_OPENABLE)
+-                putExtra(Intent.EXTRA_TITLE, "GameLearner-memory.json")
+-            }, 11)
+-        })
+-        learning.addView(button("Open Learning Lab",true){showLearningLab()})
+-        learning.addView(button("Restore this game's memory"){
+-            if(restoringMemory){toast("A restore is already in progress.");return@button}
+-            restoreGame=selected().packageName
+-            AlertDialog.Builder(this).setTitle("Merge a memory backup?")
+-                .setMessage("Use a GameLearner backup you trust for this exact game. Existing evidence is kept; duplicate evidence is not added repeatedly.")
+-                .setPositiveButton("Select backup"){_,_->startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{
+-                    type="application/json";addCategory(Intent.CATEGORY_OPENABLE)
+-                },12)}.setNegativeButton("Cancel",null).show()
+-        })
+-        learning.addView(button("Clear this game's memory") {
+-            val pkg = selected().packageName
+-            AlertDialog.Builder(this).setTitle("Clear memory and run history?").setMessage(
+-                "This removes examples, ratings, tutorial clues and Learning Lab history for " + selected().title + " across all goals. The game itself is unaffected."
+-            ).setPositiveButton("Clear") { _, _ ->
+-                PlayerService.instance?.stopPlaying()
+-                worker.execute {
+-                    val cleared = runCatching {
+-                        app.gamelearner.agent.LearningLab(this).use { it.clear(pkg) }
+-                        ExperienceStore(this).use { it.delete(pkg) }
+-                        app.gamelearner.agent.TutorialMemory(this).clear(pkg)
+-                    }
+-                    runOnUiThread {
+-                        if (isDestroyed || isFinishing) return@runOnUiThread
+-                        lastMemoryGame = ""
+-                        refresh()
+-                        toast(if (cleared.isSuccess) "Game memory cleared." else "Could not clear all game memory. Please retry.")
+-                    }
+-                }
+-            }.setNegativeButton("Cancel", null).show()
++        play.addView(toggle("Reduce motion",settings.reduceMotion) { settings.reduceMotion=it })
++        play.addView(note("Set pace, duration, targets and battery threshold in Games. Heat protection is automatic."))
++        val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
++        val about = section("GameLearner 2.5 Alpha",
++            Build.MODEL + "  ·  Android " + Build.VERSION.RELEASE + "  ·  " + (info.totalMem / 1_073_741_824.0).roundToInt() + " GB RAM",3)
++        about.addView(note("Learning uses saved moves and estimated outcomes. It doesn’t retrain the model. Screen reading and decision speed vary by game."))
++        about.addView(button("Copy diagnostics"){
++            val report="GameLearner 2.5 Alpha\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
++                "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
++                "Controls: ${PlayerService.instance!=null}\nStatus: ${PlayerService.status}\n"+
++                SessionMonitor.snapshot.summary()+"\nMemory: "+memoryCount.ifBlank { "Open Learning to load statistics" }
++            getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(
++                android.content.ClipData.newPlainText("GameLearner diagnostics",report))
++            toast("Diagnostics copied. No screenshots or model files included.")
+         })
+-        val about = section("About 2.4 Watch Me", "Local experimental gameplay with persistent outcome-based learning.",3)
+-        about.addView(text(
+-            "• Watches the selected game and proposes taps, holds, swipes, or waits.\n" +
+-            "• Saves automatic outcomes, demonstrations, and corrections per game.\n" +
+-            "• Reuses closely matched successes without an AI call.\n" +
+-            "• Retries transient errors and supports unlimited sessions. Pauses for safety, leaving the game or repeated failures.\n\n" +
+-            "It does not retrain the neural model. Automatic progress labels are estimates, not verified rewards. " +
+-            "Yarn Loop is the better first trial; XP Hero's fast combat may exceed the decision speed. " +
+-            "Screen capture, native GPU inference, and real gameplay need testing on your phone.", 13f, muted
+-        ))
+-        about.addView(button("Model information & license") {
++        about.addView(button("Gemma model information & license") {
+             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ModelCatalog.GEMMA_4_E2B.modelCardUrl)))
+         })
+-        content.addView(text("GameLearner · local by design", 12f, muted).apply {
+-            gravity = Gravity.CENTER; setPadding(0, dp(25), 0, 0)
+-        })
+-        refresh()
++        rebuildSelection()
+     }
+
+@@ -430,28 +631,147 @@ class MainActivity : Activity() {
+         val wins=number("Recognized wins (0 = unlimited)",settings.winTarget)
+         val battery=number("Pause below battery % (5–40)",settings.batteryFloor)
+-        AlertDialog.Builder(this).setTitle("Session targets · "+selected().title).setView(body)
+-            .setPositiveButton("Save"){_,_->settings.moveTarget=moves.text.toString().toIntOrNull()?:0;settings.winTarget=wins.text.toString().toIntOrNull()?:0;settings.batteryFloor=battery.text.toString().toIntOrNull()?:8;toast("Targets apply when the next session starts.")}
++        AlertDialog.Builder(this).setTitle("Session targets · "+selected().title).setView(ScrollView(this).apply { addView(body) })
++            .setPositiveButton("Save"){_,_->settings.moveTarget=moves.text.toString().toIntOrNull()?:0;settings.winTarget=wins.text.toString().toIntOrNull()?:0;settings.batteryFloor=battery.text.toString().toIntOrNull()?:8;updateLimits();toast("Targets apply when the next session starts.")}
+             .setNegativeButton("Cancel",null).show()
+     }
+
+-    private fun selectProfile(pkg:String){
++    private fun rebuildSelection() {
++        val game = selected()
++        installedSelection = installed(game.packageName)
++        displayedSetup = ""
++        homeCard.removeAllViews()
++        val banner = row().apply {
++            isFocusable = true
++            setOnClickListener { showTab(1,true,gamesCard) }
++        }
++        val heroText = column().apply {
++            setPadding(0,dp(10),0,dp(10))
++            addView(text(if (installedSelection) "SELECTED GAME" else "GET STARTED",11f,accent,true).apply { letterSpacing = .12f })
++            addView(text(if (installedSelection) game.title.substringBefore(" — ") else "Pick a game",23f,Ink.paper,true).apply {
++                setPadding(0,dp(6),0,dp(6))
++                letterSpacing = -.02f
++                maxLines = 3
++                ellipsize = android.text.TextUtils.TruncateAt.END
++            })
++            if (installedSelection) {
++                addView(text("Change game",13f,Ink.soft,true).apply {
++                    setCompoundDrawablesRelativeWithIntrinsicBounds(null,null,icon(Symbol.NEXT,Ink.soft,14),null)
++                    compoundDrawablePadding = dp(4)
++                },LinearLayout.LayoutParams(-2,-2))
++            } else addView(text("Choose an installed game to start learning.",13f,Ink.soft))
++        }
++        banner.addView(heroText,weight(.54f))
++        banner.addView(PadArt(this),LinearLayout.LayoutParams(0,dp(144),.46f))
++        homeCard.addView(banner)
++        if (installedSelection) {
++            pair(homeCard,button("Watch me",true,Symbol.EYE) { launch(LaunchMode.WATCH) }.apply { tag = "watch-me" },
++                button("Play",symbol=Symbol.PLAY) { launch(LaunchMode.PLAY) })
++        } else {
++            pair(homeCard,button("Add game",true,Symbol.ADD) { addGame() },
++                button("My games",symbol=Symbol.GAME) { showTab(1,true,gamesCard) })
++        }
++
++        gamesCard.removeAllViews()
++        gamesCard.addView(badge(if (installedSelection) "INSTALLED" else "NOT INSTALLED",
++            if (installedSelection) accent else Ink.amber), LinearLayout.LayoutParams(-2,-2))
++        gamesCard.addView(linkRow(Symbol.GAME,game.title,game.packageName) { chooseProfile() })
++        pair(gamesCard,button("Add game",true,Symbol.ADD) { addGame() },
++            if (game.custom) button("Edit",symbol=Symbol.EDIT) { editGame() }
++            else button("Switch") { chooseProfile() })
++        updateLimits()
++        memoryGame.text = game.title.substringBefore(" — ")
++    }
++
++    private fun updateLimits() {
++        val active = settings.pace
++        paceChoices.forEachIndexed { i,v ->
++            v.isSelected = active == i
++            v.background = Ink.ink(if (active == i) Ink.lifted else Color.TRANSPARENT,dp(10))
++            v.setTextColor(if (active == i) accent else muted)
++        }
++        paceLabel.text = listOf("Combines quick scans with model decisions.",
++            "Uses shorter waits for action games.", "Reads more detail and waits longer. Try this for small controls.")[active]
++        val limits = mutableListOf(if (settings.minutes == 0) "No time limit" else "${settings.minutes} min")
++        if (settings.moveTarget > 0) limits.add("${settings.moveTarget} moves")
++        if (settings.winTarget > 0) limits.add("${settings.winTarget} wins")
++        if (settings.protectBattery) limits.add("Pause below ${settings.batteryFloor}%")
++        limitsLabel.text = limits.joinToString("  ·  ")
++    }
++
++    private fun durationDialog() {
++        val options = listOf(0,5,10,20,30,60,120)
++        AlertDialog.Builder(this).setTitle("Session duration")
++            .setSingleChoiceItems(options.map { if (it == 0) "No time limit" else "$it min" }.toTypedArray(),
++                options.indexOf(settings.minutes)) { dialog,index ->
++                settings.minutes = options[index]
++                updateLimits()
++                dialog.dismiss()
++            }.setNegativeButton("Cancel",null).show()
++    }
++
++    private fun chooseProfile() {
++        val list = profiles.map { it to installed(it.packageName) }.sortedByDescending { it.second }
++        AlertDialog.Builder(this).setTitle("Select game")
++            .setItems(list.map { (game,there) -> game.title+"\n"+if (there) game.packageName else "Not installed" }.toTypedArray()) { _,i ->
++                selectProfile(list[i].first.packageName)
++            }.setNeutralButton("Add a game") { _,_ -> addGame() }.setNegativeButton("Cancel",null).show()
++    }
++
++    private fun selectProfile(pkg: String) {
+         saveGoal()
+-        changingProfiles=true
+-        try{
+-            profiles=library.profiles()
+-            settings.gamePackage=pkg.takeIf{wanted->profiles.any{it.packageName==wanted}}?:profiles.first().packageName
+-            spinner.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,profiles.map{it.title+if(installed(it.packageName)) "  • installed" else "  • not installed"})
+-            spinner.setSelection(profiles.indexOfFirst{it.packageName==settings.gamePackage}.coerceAtLeast(0))
+-            goalInput.setText(settings.goal);lastMemoryGame="";nextMemoryRefresh=0L
+-        }finally{changingProfiles=false}
++        profiles = library.profiles()
++        activeProfile = profiles.firstOrNull { it.packageName == pkg } ?: profiles.first()
++        settings.gamePackage = activeProfile.packageName
++        goalInput.setText(settings.goal)
++        lastMemoryGame = ""
++        nextMemoryRefresh = 0
++        rebuildSelection()
+         refresh()
+     }
+-    private fun addGame(){
+-        val items=library.installed().filter{app->profiles.none{it.packageName==app.pkg}}
+-        if(items.isEmpty()){toast("No additional launchable third-party apps found.");return}
+-        AlertDialog.Builder(this).setTitle("Select an installed game")
+-            .setItems(items.map{it.title+"\n"+it.pkg+if(it.categorized)"  • game" else "  • verify game"}.toTypedArray()){_,i->configureGame(items[i],null)}
+-            .setNegativeButton("Cancel",null).show()
++
++    private fun addGame() {
++        worker.execute {
++            val items = runCatching { library.installed() }
++            runOnUiThread {
++                if (isDestroyed || isFinishing || !resumed) return@runOnUiThread
++                val games = items.getOrElse { toast("Unable to read installed games."); return@runOnUiThread }
++                if (games.isEmpty()) { toast("No launchable third-party games found."); return@runOnUiThread }
++                val picker = column().apply { setPadding(dp(18),dp(6),dp(18),dp(4)) }
++                val search = EditText(this).apply { hint = "Search title or package"; isSingleLine = true }
++                picker.addView(search)
++                val results = android.widget.ListView(this)
++                picker.addView(results, LinearLayout.LayoutParams(-1,dp(360)))
++                val dialog = AlertDialog.Builder(this).setTitle("Add or select a game")
++                    .setView(picker).setNegativeButton("Cancel",null).create()
++                fun filter(input: String) {
++                    val found = games.filter { it.title.contains(input,true) || it.pkg.contains(input,true) }
++                    val labels = found.map { game ->
++                        val label = when {
++                            profiles.any { it.packageName == game.pkg } -> "In library"
++                            game.categorized -> "Game"
++                            else -> "Verify game"
++                        }
++                        game.title + "  ·  " + label + "\n" + game.pkg
++                    }
++                    results.adapter = android.widget.ArrayAdapter(this,android.R.layout.simple_list_item_1,
++                        labels.ifEmpty { listOf("No games found") })
++                    results.setOnItemClickListener { _,_,i,_ ->
++                        val game = found.getOrNull(i) ?: return@setOnItemClickListener
++                        dialog.dismiss()
++                        if (profiles.any { it.packageName == game.pkg }) selectProfile(game.pkg)
++                        else configureGame(game,null)
++                    }
++                }
++                search.addTextChangedListener(object : android.text.TextWatcher {
++                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
++                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
++                    override fun afterTextChanged(s: android.text.Editable?) = filter(s.toString().trim())
++                })
++                filter("")
++                dialog.show()
++            }
++        }
+     }
++
+     private fun editGame(){
+         val p=selected()
+@@ -460,5 +780,5 @@ class MainActivity : Activity() {
+         AlertDialog.Builder(this).setTitle(p.title).setMessage("Removing a profile does not delete its saved learning memory.")
+             .setPositiveButton("Edit profile"){_,_->if(item!=null)configureGame(item,p) else toast("Game is not installed.")}
+-            .setNeutralButton("Remove"){_,_->PlayerService.instance?.stopPlaying();library.remove(p.packageName);selectProfile(profiles.first().packageName)}
++            .setNeutralButton("Remove"){_,_->if (protectLesson()) return@setNeutralButton; PlayerService.instance?.stopPlaying();library.remove(p.packageName);selectProfile(profiles.first().packageName)}
+             .setNegativeButton("Cancel",null).show()
+     }
+@@ -470,5 +790,6 @@ class MainActivity : Activity() {
+         val notes=EditText(this).apply{hint="Optional rules, controls or strategy notes";setText(existing?.guidance?.substringAfter("Game notes: ","")?:"");minLines=2;maxLines=5}
+         body.addView(notes)
+-        AlertDialog.Builder(this).setTitle(item.title).setView(body).setPositiveButton("Enroll game"){_,_->
++        AlertDialog.Builder(this).setTitle(item.title).setView(ScrollView(this).apply { addView(body) }).setPositiveButton(if(existing == null) "Add game" else "Save profile"){_,_->
++            if (protectLesson()) return@setPositiveButton
+             runCatching{library.enroll(item,dynamic.isChecked,notes.text.toString())}.onSuccess{p->PlayerService.instance?.stopPlaying();selectProfile(p.packageName)}.onFailure{toast(it.message?:"Could not enroll game")}
+         }.setNegativeButton("Cancel",null).show()
+@@ -520,5 +841,5 @@ class MainActivity : Activity() {
+     private fun restoreMemory(uri:Uri){
+         val pkg=restoreGame
+-        if(pkg.isBlank())return
++        if (pkg.isBlank() || protectLesson()) return
+         PlayerService.instance?.stopPlaying()
+         restoringMemory=true
+@@ -551,49 +872,156 @@ class MainActivity : Activity() {
+         if (::goalInput.isInitialized && ::settings.isInitialized) settings.goal = goalInput.text.toString()
+     }
+-    private fun begin(play: Boolean, watch: Boolean = false) {
+-        if(restoringMemory){toast("Memory restore in progress.");return}
++    private fun protectLesson(): Boolean {
++        if (PlayerService.instance?.hasLesson != true) return false
++        toast("Save or discard your Watch lesson in the floating panel first.")
++        return true
++    }
++
++    private fun launch(mode: LaunchMode) {
++        if (restoringMemory) { toast("Memory restore in progress."); return }
++        if (protectLesson()) return
+         saveGoal()
+         val game = selected()
+-        if (!installed(game.packageName)) { toast("This version is not installed. Choose the matching game/publisher."); return }
++        if (!installed(game.packageName)) { addGame(); return }
+         val service = PlayerService.instance
+-        if (service == null) { toast("Enable game controls in step 02 first."); return }
+-        if (play && !settings.hasGameModel(game.packageName)) {
+-            toast("No local model yet. Only previously learned matching moves can be reused.")
++        if (service == null) { enableButton.performClick(); return }
++        if (mode == LaunchMode.PLAY && !settings.hasGameModel(game.packageName)) {
++            toast("No local model. Play can reuse learned moves on matching screens.")
+         }
+-        service.begin(game, settings.goal, play, watch)
++        service.begin(game, settings.goal, mode)
+     }
++
++    private fun practice() {
++        if (protectLesson()) return
++        saveGoal()
++        val service = PlayerService.instance
++        if (service == null) { enableButton.performClick(); return }
++        service.begin(PRACTICE, PRACTICE.defaultGoal, LaunchMode.PLAY)
++    }
++
++    private fun refreshSetup(enabled: Boolean, hasModel: Boolean) {
++        val step = DashboardPolicy.setup(installedSelection,enabled)
++        val key = "$step/$enabled/$hasModel/${settings.modelForGame(selected().packageName)}"
++        if (displayedSetup == key) return
++        displayedSetup = key
++        readiness.removeAllViews()
++        readiness.addView(heading(if (step == SetupStep.READY) "Ready to learn" else "Setup"))
++        if (!installedSelection) readiness.addView(linkRow(Symbol.PLUSGAME, "Choose a game", "Use an installed game or a saved profile") { showTab(1,true,gamesCard) })
++        readiness.addView(linkRow(if (enabled) Symbol.CHECK else Symbol.SHIELD,
++            if (enabled) "Controls enabled" else "Enable game controls",
++            if (enabled) "Manage screen and touch access" else "Required for Watch, Play and Practice",
++            if (enabled) accent else Ink.amber) { if (enabled) showTab(3,true,accessCard) else enableButton.performClick() })
++        readiness.addView(linkRow(Symbol.CPU,if (hasModel) "Local model ready" else "Add a local model",
++            if (hasModel) File(settings.modelForGame(selected().packageName)).name else "Optional for Watch and Practice",Ink.violet) { showTab(3,true,modelCard) })
++    }
++
++    private fun groupMap() {
++        val portrait = DashboardPolicy.mapGroup(allPoints,false)
++        val landscape = DashboardPolicy.mapGroup(allPoints,true)
++        if (portrait.isEmpty()) landscapeMap = true
++        if (landscape.isEmpty()) landscapeMap = false
++        mapped = if (landscapeMap) landscape else portrait
++        mapIndex = -1
++        val both = portrait.isNotEmpty() && landscape.isNotEmpty()
++        turnMap.visibility = if (both) View.VISIBLE else View.GONE
++        turnMap.text = if (landscapeMap) "Show portrait" else "Show landscape"
++        val visible = if (mapped.isEmpty()) View.GONE else View.VISIBLE
++        map.visibility = visible
++        mapNav.visibility = visible
++        mapDetail.visibility = visible
++        mapSummary.text = if (mapped.isEmpty()) "No confirmed controls for this goal yet. Save a Watch lesson or confirm a move to see it here."
++            else (if (landscapeMap) "Landscape" else "Portrait") + "  ·  Current goal\nUp to 80 recent confirmed examples"
++        drawMap()
++    }
++
++    private fun drawMap() {
++        map.display(mapped,mapIndex)
++        val active = mapped.getOrNull(mapIndex)
++        if (active == null) {
++            val legend = android.text.SpannableStringBuilder()
++            listOf(Triple("tap","Taps",accent), Triple("hold","Holds",Ink.amber),Triple("swipe","Swipes",Ink.violet)).forEach { (type,label,color) ->
++                if (legend.isNotEmpty()) legend.append("    ")
++                legend.append(label+" "+mapped.count { it.kind == type },
++                    android.text.style.ForegroundColorSpan(color), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
++            }
++            mapDetail.text = legend
++        } else {
++            fun coords(p: app.gamelearner.agent.TouchPoint) = "${(p.x*100).roundToInt()}%, ${(p.y*100).roundToInt()}%"
++            val target = if (active.points.size > 1) " → " + coords(active.points.last()) else ""
++            val source = if (active.watched) "Watch" else "Confirmed"
++            mapDetail.text = "${mapIndex+1} / ${mapped.size}  ·  $source  ·  ${active.kind}  ·  ${active.duration} ms\n" +
++                coords(active.points.first()) + target
++        }
++    }
++
+     private fun refresh() {
+-        if (!::statusText.isInitialized) return
+-        statusText.text = PlayerService.status
+-        sessionText.text=SessionMonitor.snapshot.summary()
+-        if(::engine.isInitialized)engine.update(SessionMonitor.snapshot,settings.reduceMotion)
+-        enableButton.text = if (PlayerService.instance != null) "Controls enabled · open settings" else "Enable controls"
++        if (!::statusText.isInitialized || isDestroyed || isFinishing) return
++        val service = PlayerService.instance
++        val hasSession = service?.inSession == true
++        val snap = SessionMonitor.snapshot
++        sessionCard.visibility = if (tab == 0 && (snap.game.isNotBlank() || hasSession)) View.VISIBLE else View.GONE
++        if (sessionCard.visibility == View.VISIBLE) {
++            val state = when { snap.running -> "Playing"; hasSession -> "Session open"; else -> "Last session" }
++            sessionText.text = "$state  ·  ${snap.duration()}\n" + snap.game.ifBlank { service?.sessionTitle.orEmpty() }
++            listOf(snap.moves,snap.recalls,snap.wins).forEachIndexed { i,n -> sessionValues[i].text=n.toString() }
++            track.update(snap.progress,snap.failures,snap.noChange,snap.unknown)
++            val feedback = if (service?.hasLesson == true) "Save or discard your lesson in the floating Watch panel." else PlayerService.status
++            statusText.text = "${snap.progress} progress  ·  ${snap.failures} failed  ·  ${snap.noChange} unchanged  ·  ${snap.unknown} unsure\n$feedback"
++            stopButton.visibility = if (hasSession && service?.hasLesson != true) View.VISIBLE else View.GONE
++        }
++        val pkg = selected().packageName
++        val hasModel = settings.hasGameModel(pkg)
++        if (tab == 0) refreshSetup(service != null,hasModel)
++        if (tab == 1) updateLimits()
++        enableButton.text = if (service != null) "Controls enabled · Open settings" else "Enable controls"
++        val downloading = ModelDownloadService.active
++        val progress = ModelDownloadService.progressText
+         modelText.text = when {
+             importing -> importStatus
+-            ModelDownloadService.active -> ModelDownloadService.progressText
+-            ModelDownloadService.progressText.isNotBlank() -> settings.modelLabel + "\n" + ModelDownloadService.progressText
+-            settings.hasModel() -> settings.modelLabel + "\nReady for local inference"
+-            else -> "No model downloaded yet"
+-        }
+-        if(settings.hasGameModel(selected().packageName))modelText.append("\nSelected game: "+File(settings.modelForGame(selected().packageName)).name)
+-        downloadButton.isEnabled = !ModelDownloadService.active && !importing
+-        cancelDownloadButton.visibility = if (ModelDownloadService.active) View.VISIBLE else View.GONE
+-        val pkg = selected().packageName
+-        val now=android.os.SystemClock.elapsedRealtime()
+-        if (!memoryRefreshing && (lastMemoryGame != pkg || now>=nextMemoryRefresh)) {
+-            lastMemoryGame=pkg;memoryRefreshing=true;nextMemoryRefresh=now+6000L
+-            worker.execute {
+-                val summary=runCatching{
+-                    val stats=ExperienceStore(this).use { it.stats(pkg) }
+-                    "${stats.states} saved states · ${stats.watched} from Watch\n${stats.positive} positive · ${stats.negative} negative"
+-                }.getOrElse{"Memory statistics unavailable"}
+-                runOnUiThread{
+-                    memoryRefreshing=false
+-                    if(!isDestroyed && selected().packageName==pkg){memoryCount=summary;memoryText.text=summary}
+-                    else nextMemoryRefresh=0L
++            downloading -> progress
++            else -> buildString {
++                append(if (settings.hasModel()) "Default · "+settings.modelLabel else "No default model")
++                if (hasModel) append("\nThis game · "+File(settings.modelForGame(pkg)).name)
++                if (progress.contains("fail",true) || progress.contains("cancel",true) || progress.contains("stopped",true)) append("\n$progress")
++            }
++        }
++        listOf(downloadButton,smallDownload).forEach { it.isEnabled = !downloading && !importing; it.alpha = if (it.isEnabled) 1f else .45f }
++        cancelDownloadButton.visibility = if (downloading) View.VISIBLE else View.GONE
++        val scope = app.gamelearner.agent.PlayController.memoryGoal(selected(),goalInput.text.toString())
++        if (lastMemoryGame != pkg || lastMemoryScope != scope) {
++            lastMemoryGame = pkg
++            lastMemoryScope = scope
++            memoryCount = ""
++            nextMemoryRefresh = 0
++            memoryValues.forEach { it.text = "—" }
++            memoryText.text = "Loading game memory…"
++            allPoints = emptyList()
++            groupMap()
++        }
++        if (tab != 2 || memoryRefreshing || android.os.SystemClock.elapsedRealtime() < nextMemoryRefresh) return
++        memoryRefreshing = true
++        nextMemoryRefresh = android.os.SystemClock.elapsedRealtime()+8000L
++        worker.execute {
++            val result = runCatching { ExperienceStore(this).use { it.stats(pkg) to it.confirmedControls(pkg,scope) } }
++            runOnUiThread {
++                memoryRefreshing = false
++                if (isDestroyed || isFinishing) return@runOnUiThread
++                if (selected().packageName != pkg || lastMemoryScope != scope || lastMemoryGame != pkg) {
++                    nextMemoryRefresh = 0
++                    refresh()
++                    return@runOnUiThread
+                 }
++                result.onSuccess { (stats,points) ->
++                    memoryCount = "${stats.states} states · ${stats.watched} watched · ${stats.positive} positive · ${stats.negative} negative"
++                    listOf(stats.states.toLong(),stats.watched.toLong(),stats.positive).forEachIndexed { i,n -> memoryValues[i].text=n.toString() }
++                    memoryText.text = "All goals  ·  ${stats.negative} negative outcomes\nPositive and negative counts are automatic estimates."
++                    if (points != allPoints) {
++                        if (allPoints.isEmpty()) landscapeMap = (points.firstOrNull()?.aspect ?: 0f) > 1f
++                        allPoints = points
++                        groupMap()
++                    }
++                }.onFailure { memoryText.text = "Couldn’t refresh game memory. Retrying…" }
+             }
+         }
+-        memoryText.text = memoryCount
+     }
+
+@@ -615,4 +1043,5 @@ class MainActivity : Activity() {
+
+     private fun importModel(uri: Uri) {
++        if (protectLesson() || importing || ModelDownloadService.active) return
+         PlayerService.instance?.stopPlaying()
+         importing = true; importStatus = "Copying local model…"; refresh()
+diff --git a/app/src/main/java/app/gamelearner/Settings.kt b/app/src/main/java/app/gamelearner/Settings.kt
+index 7fbf215..5fadcf6 100644
+--- a/app/src/main/java/app/gamelearner/Settings.kt
++++ b/app/src/main/java/app/gamelearner/Settings.kt
+@@ -43,5 +43,5 @@ class Settings(context: Context) {
+         set(value) { prefs.edit().putBoolean("battery_guard_v6", value).apply() }
+     var compactControls: Boolean
+-        get() = prefs.getBoolean("compact_controls_v6", false)
++        get() = prefs.getBoolean("compact_controls_v6", true)
+         set(value) { prefs.edit().putBoolean("compact_controls_v6", value).apply() }
+     var adaptiveAudits: Boolean
+diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+index f0e6b99..08ab336 100644
+--- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
++++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+@@ -34,4 +34,6 @@ import app.gamelearner.PracticeActivity
+ import app.gamelearner.Settings
+ import app.gamelearner.agent.GameAction
++import app.gamelearner.agent.LaunchMode
++import app.gamelearner.ui.Ink
+ import app.gamelearner.agent.ScreenWord
+ import app.gamelearner.agent.VisionPolicy
+@@ -116,5 +118,10 @@ class PlayerService : AccessibilityService() {
+     }
+
+-    fun begin(selected: GameProfile, goal: String, play: Boolean, watch: Boolean = false) {
++    internal val hasLesson get() = controller.watch?.hasUnsavedWork == true
++    internal val inSession get() = activeSession
++    internal val sessionTitle get() = profile?.title.orEmpty()
++    internal val sessionPackage get() = profile?.packageName.orEmpty()
++    internal fun begin(selected: GameProfile, goal: String, mode: LaunchMode) {
++        if (hasLesson) { setStatus("Save or discard your Watch lesson first."); return }
+         controller.watch?.finish(false)
+         sessionEpoch.incrementAndGet()
+@@ -147,22 +154,25 @@ class PlayerService : AccessibilityService() {
+         }
+         val token = sessionEpoch.get()
+-        if (play || watch) {
+-            var last: WatchWindow? = null
+-            fun launchWhenVisible(remaining: Int) {
+-                if (token != sessionEpoch.get() || !activeSession) return
+-                if (controller.running || controller.watch != null) return
+-                // Avoid anchoring a lesson to the temporary splash activity.
+-                val ready = if (watch) {
+-                    val current = watchWindow(selected.packageName)
+-                    val stable = current != null && current == last
+-                    last = current
+-                    stable
+-                } else isTargetForeground(selected.packageName)
+-                if (ready || remaining <= 0) {
+-                    if (watch) controller.watchMe() else controller.start()
+-                } else handler.postDelayed({ launchWhenVisible(remaining - 1) }, 700)
++        var last: WatchWindow? = null
++        fun launchWhenVisible(remaining: Int) {
++            if (token != sessionEpoch.get() || !activeSession || controller.running ||
++                controller.watch != null || teaching != null || preview != null) return
++            val current = if (mode == LaunchMode.PLAY) null else watchWindow(selected.packageName)
++            val ready = if (mode == LaunchMode.PLAY) isTargetForeground(selected.packageName)
++                else current != null && current == last
++            last = current
++            if (!ready && remaining > 0) {
++                handler.postDelayed({ launchWhenVisible(remaining - 1) }, 650)
++                return
++            }
++            if (!ready) { setStatus("Open the selected game, then choose an action."); return }
++            when (mode) {
++                LaunchMode.PLAY -> controller.start()
++                LaunchMode.WATCH -> controller.watchMe()
++                LaunchMode.TEACH -> controller.teach()
++                LaunchMode.VISION -> controller.checkVision()
+             }
+-            handler.postDelayed({ launchWhenVisible(12) }, 700)
+         }
++        handler.postDelayed({ launchWhenVisible(14) }, 650)
+     }
+
+@@ -194,4 +204,5 @@ class PlayerService : AccessibilityService() {
+
+     fun stopPlaying() {
++        if (hasLesson) { setStatus("Save or discard your Watch lesson before stopping."); return }
+         activeSession = false
+         sessionEpoch.incrementAndGet()
+@@ -682,19 +693,15 @@ class PlayerService : AccessibilityService() {
+
+     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+-    private fun darkCard() = GradientDrawable().apply {
+-        setColor(Color.rgb(15, 24, 38)); cornerRadius = dp(18).toFloat()
+-        setStroke(dp(1), Color.rgb(65, 112, 122))
+-    }
++    private fun darkCard() = Ink.panel(Ink.panel,dp(18),dp(1),0xff40566a.toInt())
++
+     private fun miniButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
+-        text = label; isAllCaps = false; textSize = 11f
+-        setTextColor(Color.rgb(234,245,252)); minWidth = 0; minimumWidth = 0
+-        background=GradientDrawable().apply{
+-            setColor(if(label=="Stop")Color.rgb(106,43,58) else if(label=="Play")Color.rgb(20,101,91) else Color.rgb(36,50,70))
+-            cornerRadius=dp(9).toFloat()
+-            setStroke(dp(1),Color.rgb(67,83,104))
+-        }
+-        layoutParams=LinearLayout.LayoutParams(-1,-2)
+-        textSize=12f
+-        setPadding(dp(6), 0, dp(6), 0)
++        text = label
++        isAllCaps = false
++        textSize = 12.5f
++        setTextColor(when(label) { "Stop" -> Ink.coral; "Play" -> Ink.deep; else -> Ink.paper })
++        background = Ink.ink(when(label) { "Stop" -> 0xff452633.toInt(); "Play" -> Ink.mint; else -> Ink.lifted },dp(11))
++        minWidth = 0
++        minimumWidth = 0
++        setPadding(dp(3),0,dp(3),0)
+         setOnClickListener { onClick() }
+     }
+@@ -703,67 +710,79 @@ class PlayerService : AccessibilityService() {
+         if (overlay != null) return
+         val column = LinearLayout(this).apply {
+-            orientation = LinearLayout.VERTICAL; background = darkCard()
+-            setPadding(dp(6), dp(5), dp(6), dp(5))
++            orientation = LinearLayout.VERTICAL
++            background = darkCard()
++            setPadding(dp(6),dp(4),dp(6),dp(7))
+         }
+         val title = TextView(this).apply {
+-            text = "GAMELEARNER 2.4  ·  drag to move"
+-            textSize = 10f; setTextColor(Color.rgb(150, 242, 200))
+-            setPadding(dp(6), dp(3), dp(6), dp(4))
++            text = "GameLearner    ·    Drag to move"
++            textSize = 12f
++            setTextColor(Ink.mint)
++            setPadding(dp(6),dp(5),dp(6),dp(5))
+         }
+         column.addView(title)
+         overlayText = TextView(this).apply {
+-            text = status; textSize = 11f; setTextColor(Color.WHITE)
+-            maxLines = 5; setPadding(dp(6), 0, dp(6), dp(3))
++            text = status
++            textSize = 12f
++            setTextColor(Ink.paper)
++            maxLines = 5
++            ellipsize = android.text.TextUtils.TruncateAt.END
++            setPadding(dp(6),0,dp(6),dp(3))
+         }
+-        column.addView(overlayText, LinearLayout.LayoutParams(dp(265), dp(76)))
+-        val row = LinearLayout(this)
+-        playButton = miniButton("Play") {
++        column.addView(overlayText,LinearLayout.LayoutParams(-1,-2))
++        fun rowOf(vararg buttons: Button) = LinearLayout(this).also { row ->
++            for (button in buttons) row.addView(button,LinearLayout.LayoutParams(0,dp(44),1f).apply {
++                setMargins(dp(2),dp(4),dp(2),0)
++            })
++        }
++        val play = miniButton("Play") {
+             if (controller.running) controller.pause("Paused. Press Play to resume.") else controller.start()
+         }
+-        row.addView(playButton, LinearLayout.LayoutParams(0, dp(44), 1f))
+-        row.addView(miniButton("Teach") { controller.teach() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+-        row.addView(miniButton("Stop") { stopPlaying() }, LinearLayout.LayoutParams(0, dp(44), 1f))
+-        column.addView(row)
+-        val feedback = LinearLayout(this)
+-        feedback.addView(miniButton("Good") { controller.feedback(true) }, LinearLayout.LayoutParams(0, dp(40), 1f))
+-        feedback.addView(miniButton("Wrong") { controller.feedback(false) }, LinearLayout.LayoutParams(0, dp(40), 1f))
+-        executeButton = miniButton("Do it") { val next = decision; decisionDiscard=null; clearDecision(); next?.invoke() }.apply { isEnabled = false }
+-        feedback.addView(executeButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+-        column.addView(feedback)
+-        val visionRow = LinearLayout(this)
+-        visionRow.addView(miniButton("Check vision") { controller.checkVision() },
+-            LinearLayout.LayoutParams(0, dp(42), 1f))
+-        visionRow.addView(miniButton("Refresh game") {
+-            controller.pause("Refreshing Android window detection. Tap the game once.")
++        playButton = play
++        val execute = miniButton("Do it") {
++            val next = decision
++            decisionDiscard = null
++            clearDecision()
++            next?.invoke()
++        }.apply { isEnabled = false; alpha = .45f }
++        executeButton = execute
++        val feedback = rowOf(miniButton("Good") { controller.feedback(true) },
++            miniButton("Wrong") { controller.feedback(false) }, execute)
++        val teach = rowOf(miniButton("Teach") { controller.teach() },
++            if (profile?.id == "practice") miniButton("Tap test") { testPracticeTap() }
++            else miniButton("Watch me") {
++                if (!gestureInFlight) controller.watchMe() else setStatus("Wait for the current move to finish.")
++            })
++        val vision = rowOf(miniButton("Check vision") { controller.checkVision() },miniButton("Refresh game") {
++            controller.pause("Refreshing game detection. Tap the game once.")
+             refreshWindowCache()
++            val token = sessionEpoch.get()
+             handler.postDelayed({
+                 val target = profile?.packageName
+-                if (activeSession && target != null) {
++                if (token == sessionEpoch.get() && activeSession && target != null && !controller.running) {
+                     currentWindow(target)
+                     setStatus(foregroundDetail + " Press Play to resume.")
+                 }
+-            }, 400)
+-        }, LinearLayout.LayoutParams(0, dp(42), 1f))
+-        column.addView(visionRow)
+-        if (profile?.id != "practice") column.addView(miniButton("Watch me · learn while I play") {
+-            if (!gestureInFlight) controller.watchMe() else setStatus("Wait for the current move to finish.")
+-        }, LinearLayout.LayoutParams(-1, dp(40)))
+-        if (profile?.id == "practice") {
+-            column.addView(miniButton("Tap test (no screenshot or AI)") { testPracticeTap() },
+-                LinearLayout.LayoutParams(-1, dp(40)))
++            },400)
++        })
++        lateinit var tools: Button
++        fun arrange() {
++            val compact = visionSettings.compactControls
++            tools.text = if (compact) "Tools" else "Less"
++            feedback.visibility = if (compact && decision == null) View.GONE else View.VISIBLE
++            teach.visibility = if (compact) View.GONE else View.VISIBLE
++            vision.visibility = teach.visibility
++            overlayText?.maxLines = if (compact && decision == null) 2 else 5
+         }
+-        val compactSettings=Settings(this)
+-        val extraViews=(0 until column.childCount).map{column.getChildAt(it)}.filter{it!==title && it!==overlayText && it!==row}
+-        val compactButton=miniButton(if(compactSettings.compactControls)"Expand controls" else "Compact controls"){
+-            compactSettings.compactControls=!compactSettings.compactControls
+-            extraViews.forEach{it.visibility=if(compactSettings.compactControls)View.GONE else View.VISIBLE}
+-            // Find the compact toggle without keeping an Activity or window reference.
+-            (column.getChildAt(column.childCount-1) as? Button)?.text=
+-                if(compactSettings.compactControls)"Expand controls" else "Compact controls"
++        tools = miniButton("Tools") {
++            visionSettings.compactControls = !visionSettings.compactControls
++            arrange()
+         }
+-        extraViews.forEach{it.visibility=if(compactSettings.compactControls)View.GONE else View.VISIBLE}
+-        column.addView(compactButton,LinearLayout.LayoutParams(-1,dp(32)))
++        column.addView(rowOf(play,tools,miniButton("Stop") { stopPlaying() }))
++        column.addView(feedback)
++        column.addView(teach)
++        column.addView(vision)
++        arrange()
+         val params = WindowManager.LayoutParams(
+-            dp(285), WindowManager.LayoutParams.WRAP_CONTENT,
++            minOf(dp(280),displayBounds().width()), WindowManager.LayoutParams.WRAP_CONTENT,
+             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+@@ -771,4 +790,14 @@ class PlayerService : AccessibilityService() {
+             PixelFormat.TRANSLUCENT,
+         ).apply { gravity = Gravity.TOP or Gravity.LEFT; x = dp(8); y = dp(45) }
++        column.addOnLayoutChangeListener { view,_,_,_,_,_,_,_,_ ->
++            val screen = displayBounds()
++            val left = params.x.coerceIn(0,max(0,screen.width()-view.width))
++            val top = params.y.coerceIn(0,max(0,screen.height()-view.height))
++            if (left != params.x || top != params.y) {
++                params.x = left
++                params.y = top
++                runCatching { windowsManager.updateViewLayout(column,params) }
++            }
++        }
+         var initialX = 0; var initialY = 0; var downX = 0f; var downY = 0f
+         title.setOnTouchListener { _, event ->
+@@ -810,9 +839,17 @@ class PlayerService : AccessibilityService() {
+         decision=callback;decisionDiscard=onDiscard;executeButton?.isEnabled=true
+         // A reviewed suggestion must remain reachable even in compact mode.
+-        executeButton?.let{(it.parent as? View)?.visibility=View.VISIBLE}
++        overlayText?.maxLines = 5
++        executeButton?.let { it.alpha=1f; (it.parent as? View)?.visibility=View.VISIBLE }
+     }
+     fun clearDecision() {
+         val discard=decisionDiscard
+         decisionDiscard=null;decision=null;executeButton?.isEnabled=false
++        executeButton?.let {
++            it.alpha = .45f
++            if (visionSettings.compactControls) {
++                (it.parent as? View)?.visibility = View.GONE
++                overlayText?.maxLines = 2
++            }
++        }
+         discard?.invoke()
+     }
+diff --git a/app/src/main/java/app/gamelearner/access/WatchPanel.kt b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
+index 34a5977..d26fcf7 100644
+--- a/app/src/main/java/app/gamelearner/access/WatchPanel.kt
++++ b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
+@@ -14,4 +14,5 @@ import android.widget.LinearLayout
+ import android.widget.TextView
+ import app.gamelearner.R
++import app.gamelearner.ui.Ink
+ import app.gamelearner.agent.GameAction
+ import app.gamelearner.agent.TouchPoint
+@@ -38,6 +39,6 @@ internal class WatchPanel(
+     private val density = service.resources.displayMetrics.density
+     private fun dp(v: Int) = (v * density).roundToInt()
+-    private val mint = Color.rgb(117, 245, 205)
+-    private val gold = Color.rgb(255, 204, 100)
++    private val mint = Ink.mint
++    private val gold = Ink.amber
+     private val bar = LinearLayout(service)
+     private val heading = TextView(service)
+@@ -60,5 +61,5 @@ internal class WatchPanel(
+         textSize = 12f
+         setTextColor(Color.WHITE)
+-        background = box(Color.rgb(33, 53, 74), Color.rgb(68, 90, 108))
++        background = Ink.ink(Ink.lifted,dp(10))
+         setPadding(0, 0, 0, 0)
+         setOnClickListener { action() }
+@@ -82,5 +83,5 @@ internal class WatchPanel(
+             orientation = LinearLayout.VERTICAL
+             setPadding(dp(5), dp(3), dp(5), dp(5))
+-            background = box(Color.rgb(12, 25, 37), mint)
++            background = box(Ink.panel, mint)
+         }
+         heading.apply {
+@@ -97,5 +98,5 @@ internal class WatchPanel(
+         val row = LinearLayout(service)
+         for (button in listOf(switch, undo, save, discard)) row.addView(button,
+-            LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
++            LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+         bar.addView(row)
+         val width = minOf(dp(300), b.width())
+@@ -149,5 +150,5 @@ internal class WatchPanel(
+     }
+
+-    fun update(guided: Boolean, frozen: Boolean, busy: Boolean, count: Int, label: String) {
++    fun update(guided: Boolean, frozen: Boolean, busy: Boolean, count: Int, label: String, saving: Boolean) {
+         val mode = if (frozen) R.string.watch_paused else if (guided) R.string.watch_guided else R.string.watch_passive
+         heading.setTextColor(if (guided || frozen) gold else mint)
+@@ -157,9 +158,12 @@ internal class WatchPanel(
+         switch.visibility = if (frozen) View.GONE else View.VISIBLE
+         switch.isEnabled = !busy
+-        undo.isEnabled = !busy && count > 0
++        discard.isEnabled = !saving
++        undo.isEnabled = !saving && !busy && count > 0
+         undo.setTextColor(if (undo.isEnabled) Color.WHITE else Color.LTGRAY)
+         save.text = service.getString(R.string.watch_save, count)
+-        save.isEnabled = !busy && count > 0
+-        save.setTextColor(if (save.isEnabled) mint else Color.LTGRAY)
++        save.isEnabled = !saving && !busy && count > 0
++        save.setTextColor(if (save.isEnabled) Ink.deep else Ink.soft)
++        save.background = Ink.ink(if (save.isEnabled) mint else Ink.lifted,dp(10))
++        discard.setTextColor(Ink.coral)
+         discard.setText(if (count == 0) R.string.watch_close else R.string.watch_discard)
+     }
+diff --git a/app/src/main/java/app/gamelearner/agent/DashboardPolicy.kt b/app/src/main/java/app/gamelearner/agent/DashboardPolicy.kt
+new file mode 100644
+index 0000000..195e0e0
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/DashboardPolicy.kt
+@@ -0,0 +1,26 @@
++package app.gamelearner.agent
++
++internal data class ControlPoint(val kind: String, val points: List<TouchPoint>, val aspect: Float,
++                                val duration: Long, val watched: Boolean)
++
++internal enum class LaunchMode { PLAY, WATCH, TEACH, VISION }
++internal enum class SetupStep { SELECT_GAME, ENABLE_ACCESS, READY }
++internal object DashboardPolicy {
++    fun setup(installed: Boolean, enabled: Boolean) = when {
++        !installed -> SetupStep.SELECT_GAME
++        !enabled -> SetupStep.ENABLE_ACCESS
++        else -> SetupStep.READY
++    }
++    fun elapsed(seconds: Long): String {
++        val t = seconds.coerceAtLeast(0)
++        return if (t >= 3600) "%d:%02d:%02d".format(t/3600,t/60%60,t%60) else "%02d:%02d".format(t/60,t%60)
++    }
++    fun withinTime(now: Long, start: Long, limit: Long) = limit == Long.MAX_VALUE ||
++        now >= start && now - start < limit
++
++    // Mixing rotated play areas on one diagram would put controls in misleading positions.
++    fun mapGroup(points: List<ControlPoint>, landscape: Boolean) = points.filter {
++        (it.aspect > 1f) == landscape && it.aspect in .11f..9.01f && it.points.isNotEmpty() &&
++            it.points.all { point -> point.x in 0f..1f && point.y in 0f..1f }
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
+index a976f9c..efeed6a 100644
+--- a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
++++ b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
+@@ -14,4 +14,5 @@ class ExperienceStore(context: Context) :
+     private data class Stored(val candidate: MemoryCandidate, val signature: FloatArray)
+     private var cacheScope: Pair<String, String>? = null
++    private var hintCache: String? = null
+     private val cache = mutableListOf<Stored>()
+     private var inserts = 0
+@@ -81,5 +82,13 @@ class ExperienceStore(context: Context) :
+         if (existing != null) {
+             val id = existing.candidate.recall.id
+-            if (WatchPolicy.confirmed(source)) feedback(id, true)
++            if (WatchPolicy.confirmed(source)) {
++                // Preserve the original ID, run history and any veto if a player
++                // demonstrates a move previously discovered by the model.
++                if (source == WatchPolicy.SOURCE && existing.candidate.recall.source != source) {
++                    writableDatabase.execSQL("UPDATE experiences SET source=? WHERE id=?", arrayOf<Any>(source, id))
++                    updateCached(id) { it.copy(source = source) }
++                }
++                feedback(id, true)
++            }
+             return id
+         }
+@@ -100,4 +109,5 @@ class ExperienceStore(context: Context) :
+         try {
+             val id = db.insertOrThrow("experiences", null, values)
++            if (source == WatchPolicy.SOURCE) hintCache = null
+             yarnDirty=true
+             // Keep learned and human-rated experiences. Only unscored observations are pruned.
+@@ -138,5 +148,5 @@ class ExperienceStore(context: Context) :
+     internal fun watchedHints(game: String, goal: String): String {
+         loadScope(game, goal)
+-        return WatchPolicy.hints(cache.map { it.candidate.recall })
++        return hintCache ?: WatchPolicy.hints(cache.map { it.candidate.recall }).also { hintCache = it }
+     }
+
+@@ -171,5 +181,9 @@ class ExperienceStore(context: Context) :
+         if (i >= 0) {
+             val old = cache[i]
+-            cache[i] = old.copy(candidate = old.candidate.copy(recall = change(old.candidate.recall)))
++            val before = old.candidate.recall
++            val after = change(before)
++            if (before.source != after.source || before.bad != after.bad || before.good != after.good ||
++                (before.autoBad >= before.autoGood + 2) != (after.autoBad >= after.autoGood + 2)) hintCache = null
++            cache[i] = old.copy(candidate = old.candidate.copy(recall = after))
+         }
+     }
+@@ -177,4 +191,5 @@ class ExperienceStore(context: Context) :
+     private fun loadScope(game: String, goal: String) {
+         if (cacheScope == (game to goal)) return
++        hintCache = null
+         yarnDirty=true
+         cache.clear()
+@@ -248,4 +263,25 @@ class ExperienceStore(context: Context) :
+     }
+
++    /** Read only confirmed examples for this goal. Never reconstruct the original game frame. */
++    internal fun confirmedControls(game: String, goal: String): List<ControlPoint> {
++        requireScope(game, goal)
++        val result = mutableListOf<ControlPoint>()
++        readableDatabase.rawQuery("SELECT action,signature,source FROM experiences " +
++            "WHERE game=? AND goal=? AND good>0 AND bad=0 ORDER BY id DESC LIMIT 80",
++            arrayOf(game, goal)).use { c ->
++            while (c.moveToNext()) {
++                val point = runCatching {
++                    val action = GameAction.parse(c.getString(0))
++                    val fraction = parseSignature(c.getString(1))[0]
++                    if (action.points.isEmpty() || fraction !in .1f.. .9f) null else
++                        ControlPoint(action.kind, action.points, fraction / (1f - fraction),
++                            action.durationMs, c.getString(2) == WatchPolicy.SOURCE)
++                }.getOrNull()
++                if (point != null) result.add(point)
++            }
++        }
++        return result
++    }
++
+     data class Stats(val states: Int, val positive: Long, val negative: Long, val watched: Int = 0)
+     fun stats(game: String): Stats {
+@@ -271,4 +307,5 @@ class ExperienceStore(context: Context) :
+         writableDatabase.delete("experiences", "game = ?", arrayOf(game))
+         invalidateCache()
++        invalidateCache()
+     }
+
+@@ -373,5 +410,5 @@ class ExperienceStore(context: Context) :
+
+     internal fun invalidateCache(){
+-        cacheScope=null;cache.clear();yarnDirty=true
++        cacheScope=null;cache.clear();yarnDirty=true;hintCache=null
+     }
+
+diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+index f4be0ec..0da4909 100644
+--- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
++++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+@@ -43,18 +43,10 @@ class PlayController(private val service: PlayerService) {
+         }
+         pause("Preparing to watch your play")
+-        val token = epoch.get()
+         val scope = memoryGoal(game, goal)
+-        val session = WatchSession(service, game, window, worker, screenReader) { moves, message ->
++        val session = WatchSession(service, game, window, worker, screenReader,
++            persist = { batch -> memory.saveLesson(game.packageName, scope, batch) }) { message ->
+             watch = null
+             service.restoreWatchControls()
+             service.setStatus(message)
+-            if (moves.isNotEmpty()) worker.execute {
+-                val saved = runCatching { memory.saveLesson(game.packageName, scope, moves) }
+-                main.post {
+-                    if (epoch.get() == token) service.setStatus(saved.fold(
+-                        { "Saved $it examples for this goal. Play reuses matching moves." },
+-                        { "Could not save the lesson: ${explain(it)}" }))
+-                }
+-            }
+         }
+         watch = session
+@@ -134,5 +126,5 @@ class PlayController(private val service: PlayerService) {
+
+     fun pause(message: String) {
+-        watch?.finish(false)
++        watch?.interrupt()
+         running = false
+         SessionMonitor.pause()
+@@ -150,4 +142,5 @@ class PlayController(private val service: PlayerService) {
+
+     fun stop() {
++        watch?.dispose()
+         pause("Stopped. Learned game memory saved.")
+         transition = null
+@@ -198,4 +191,25 @@ class PlayController(private val service: PlayerService) {
+     }
+
++    // Reviewed moves and slow model responses may outlive the original time or battery check.
++    private fun actionAllowed(token: Long): Boolean {
++        if (!isCurrent(token)) return false
++        if (!DashboardPolicy.withinTime(SystemClock.elapsedRealtime(), sessionStart, sessionLimit)) {
++            pause("Session time reached. Press Play for another run.")
++            return false
++        }
++        if (service.getSystemService(android.os.PowerManager::class.java).currentThermalStatus >=
++            android.os.PowerManager.THERMAL_STATUS_SEVERE) {
++            pause("Device is hot. Let it cool before pressing Play.")
++            return false
++        }
++        val battery = service.getSystemService(android.os.BatteryManager::class.java)
++        if (settings.protectBattery && !battery.isCharging &&
++            battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..settings.batteryFloor) {
++            pause("Battery protection · charge the phone before resuming.")
++            return false
++        }
++        return true
++    }
++
+     private fun observe(token: Long) {
+         if (!isCurrent(token)) return
+@@ -609,5 +623,5 @@ class PlayController(private val service: PlayerService) {
+     private fun perform(token: Long, game: GameProfile, frame: GameFrame, signature: FloatArray, key: String,
+                         action: GameAction, source: String) {
+-        if (!isCurrent(token)) { frame.bitmap.recycle(); return }
++        if (!actionAllowed(token)) { if (!frame.bitmap.isRecycled) frame.bitmap.recycle(); return }
+         service.clearDecision()
+         // Recheck live controls even for learned moves. An ad can arrive after capture.
+@@ -649,10 +663,10 @@ class PlayController(private val service: PlayerService) {
+     private fun dispatch(token: Long, game: GameProfile, frame: GameFrame, signature: FloatArray, key: String,
+                          action: GameAction, source: String) {
+-        if (!isCurrent(token)) { frame.bitmap.recycle(); return }
++        if (!actionAllowed(token)) { frame.bitmap.recycle(); return }
+         val actionGoal = goal
+         val activeLabSession=labSession
+         val activeLabGoal=labGoal
+         service.setStatus("Acting · ${action.kind} · ${action.reason}")
+-        service.performGameAction(game.packageName, frame, action, stillAllowed = { isCurrent(token) }) { success, message ->
++        service.performGameAction(game.packageName, frame, action, stillAllowed = { actionAllowed(token) }) { success, message ->
+             if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
+             if (!isCurrent(token)) return@performGameAction
+diff --git a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
+index 4d70c96..66ac0ab 100644
+--- a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
+@@ -29,4 +29,5 @@ internal class WatchLesson {
+         return true
+     }
++    fun snapshot(): List<WatchExample> = examples.toList()
+     fun finish(save: Boolean): List<WatchExample> {
+         val result = if (save) examples.toList() else emptyList()
+diff --git a/app/src/main/java/app/gamelearner/agent/WatchSession.kt b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
+index 5d8ddde..b501170 100644
+--- a/app/src/main/java/app/gamelearner/agent/WatchSession.kt
++++ b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
+@@ -26,5 +26,6 @@ internal class WatchSession(
+     private val worker: Executor,
+     private val reader: ScreenReader,
+-    private val done: (List<WatchExample>, String) -> Unit,
++    private val persist: (List<WatchExample>) -> Int,
++    private val done: (String) -> Unit,
+ ) {
+     private val main = Handler(Looper.getMainLooper())
+@@ -34,4 +35,8 @@ internal class WatchSession(
+     private val started = SystemClock.elapsedRealtime()
+     private var closed = false
++    private var saving = false
++    val pending: Int get() = lesson.size
++    val hasUnsavedWork get() = pending > 0 || saving || busy
++    fun interrupt() = freeze("Watching paused")
+     private var frozen = false
+     private var guided = false
+@@ -68,5 +73,5 @@ internal class WatchSession(
+     private fun current(token: Long) = active() && generation == token
+     private fun sameWindow() = service.watchWindow(game.packageName) == window
+-    private fun status(text: String) = panel.update(guided, frozen, busy, lesson.size, text)
++    private fun status(text: String) = panel.update(guided, frozen, busy, lesson.size, text, saving)
+
+     private fun retire() {
+@@ -95,9 +100,30 @@ internal class WatchSession(
+     }
+
+-    fun finish(save: Boolean) = finish(save, if (save) "Saving watched moves…"
+-        else "Watch ended. Unsaved moves discarded.")
++    fun finish(save: Boolean) = finish(save, "Watch ended. Unsaved moves discarded.")
+
+     private fun finish(save: Boolean, message: String) {
+-        if (closed || save && (busy || lesson.size == 0)) return
++        if (closed || saving || save && (busy || lesson.size == 0)) return
++        if (!save) { close(message); return }
++        // Keep the examples until SQLite has committed. A failed save is retryable.
++        freeze("Saving")
++        if (closed) return
++        saving = true
++        status("Saving your examples…")
++        val batch = lesson.snapshot()
++        worker.execute {
++            val count = runCatching { persist(batch) }.getOrNull()
++            main.post {
++                if (closed) return@post
++                saving = false
++                if (count == null) status("Save failed. Retry Save or discard.")
++                else close("Saved $count examples. Press Play to use them.")
++            }
++        }
++    }
++
++    fun dispose() = close("Watch stopped")
++
++    private fun close(message: String) {
++        if (closed) return
+         closed = true
+         retire()
+@@ -105,5 +131,6 @@ internal class WatchSession(
+         runCatching { service.watchClicks(false) }
+         panel.close()
+-        done(lesson.finish(save), message)
++        lesson.finish(false)
++        done(message)
+     }
+
+diff --git a/app/src/main/java/app/gamelearner/ui/ConsoleArt.kt b/app/src/main/java/app/gamelearner/ui/ConsoleArt.kt
+new file mode 100644
+index 0000000..efd8076
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/ui/ConsoleArt.kt
+@@ -0,0 +1,194 @@
++package app.gamelearner.ui
++
++import android.content.Context
++import android.graphics.*
++import android.graphics.drawable.Drawable
++import android.graphics.drawable.GradientDrawable
++import android.graphics.drawable.RippleDrawable
++import android.content.res.ColorStateList
++import android.view.View
++import kotlin.math.min
++import kotlin.math.roundToInt
++
++internal object Ink {
++    val bg = 0xff0b0e18.toInt()
++    val panel = 0xff151b2a.toInt()
++    val lifted = 0xff20283b.toInt()
++    val border = 0xff293348.toInt()
++    val paper = 0xfff4f6ff.toInt()
++    val soft = 0xffaab5cb.toInt()
++    val mint = 0xff7af2d0.toInt()
++    val violet = 0xffb5a5ff.toInt()
++    val blue = 0xff91caff.toInt()
++    val coral = 0xffff9a9d.toInt()
++    val amber = 0xffffcd82.toInt()
++    val deep = 0xff0c2326.toInt()
++    fun panel(fill: Int, radius: Int, stroke: Int = 0, line: Int = border) =
++        GradientDrawable().apply {
++            setColor(fill)
++            cornerRadius = radius.toFloat()
++            if (stroke > 0) setStroke(stroke, line)
++        }
++    fun ink(fill: Int, radius: Int) = RippleDrawable(ColorStateList.valueOf(0x3378cfd8),
++        panel(fill, radius), panel(Color.WHITE, radius))
++}
++
++internal enum class Symbol {
++    HOME, GAME, CHART, SETTINGS, EYE, PLAY, HAND, TARGET, ADD, NEXT, CHECK, SHIELD, CPU,
++    STOP, CLOCK, SCAN, STAR, DOWNLOAD, UPLOAD, BACK, PLUSGAME, EDIT, INFO, TRASH, PAUSE, POWER, CLOSE
++}
++
++/** Compact line icons, drawn in a 24 unit grid so their strokes scale with density. */
++internal class Mark(private val type: Symbol, private val tint: Int, private val size: Int) : Drawable() {
++    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = tint
++        style = Paint.Style.STROKE
++        strokeCap = Paint.Cap.ROUND
++        strokeJoin = Paint.Join.ROUND
++        strokeWidth = 1.9f
++    }
++    private val path = Path()
++    override fun getIntrinsicWidth() = size
++    override fun getIntrinsicHeight() = size
++    override fun setAlpha(alpha: Int) { p.alpha = alpha; invalidateSelf() }
++    override fun setColorFilter(filter: ColorFilter?) { p.colorFilter = filter; invalidateSelf() }
++    @Deprecated("Required by Drawable") override fun getOpacity() = PixelFormat.TRANSLUCENT
++
++    override fun draw(c: Canvas) {
++        val n = c.save()
++        c.translate(bounds.left.toFloat(), bounds.top.toFloat())
++        c.scale(bounds.width() / 24f, bounds.height() / 24f)
++        fun line(vararg a: Int) {
++            path.reset()
++            path.moveTo(a[0].toFloat(), a[1].toFloat())
++            for (i in 2 until a.size step 2) path.lineTo(a[i].toFloat(), a[i+1].toFloat())
++            c.drawPath(path, p)
++        }
++        fun ring(x: Int, y: Int, r: Float) = c.drawCircle(x.toFloat(), y.toFloat(), r, p)
++        fun dot(x: Int, y: Int) = c.drawPoint(x.toFloat(), y.toFloat(), p)
++        fun rect(x: Int, y: Int, w: Int, h: Int, r: Float) =
++            c.drawRoundRect(x.toFloat(), y.toFloat(), (x+w).toFloat(), (y+h).toFloat(), r, r, p)
++        p.style = Paint.Style.STROKE
++        when(type) {
++            Symbol.HOME -> line(3,10,12,3,21,10,21,20,15,20,15,14,9,14,9,20,3,20,3,10)
++            Symbol.GAME, Symbol.PLUSGAME -> {
++                path.reset(); path.moveTo(7f,6f); path.lineTo(17f,6f)
++                path.cubicTo(20f,6f,21f,10f,22f,16f)
++                path.cubicTo(22.5f,20f,19f,21f,16f,16f); path.lineTo(8f,16f)
++                path.cubicTo(5f,21f,1.5f,20f,2f,16f)
++                path.cubicTo(3f,10f,4f,6f,7f,6f); c.drawPath(path,p)
++                line(6,11,10,11); line(8,9,8,13); dot(15,12); dot(17,10)
++            }
++            Symbol.CHART -> { line(4,20,4,12,7,12,7,20,4,20); rect(11,4,3,16,1f); rect(18,9,3,11,1f) }
++            Symbol.SETTINGS -> {
++                line(3,7,7,7); line(13,7,21,7); ring(10,7,3f)
++                line(3,17,12,17); line(18,17,21,17); ring(15,17,3f)
++            }
++            Symbol.EYE -> {
++                path.reset(); path.moveTo(2f,12f); path.cubicTo(6f,3f,18f,3f,22f,12f)
++                path.cubicTo(18f,21f,6f,21f,2f,12f); c.drawPath(path,p); ring(12,12,3.3f)
++            }
++            Symbol.PLAY -> { p.style=Paint.Style.FILL; line(6,3,21,12,6,21,6,3) }
++            Symbol.PAUSE -> { p.style=Paint.Style.FILL; rect(5,4,5,16,1.5f); rect(14,4,5,16,1.5f) }
++            Symbol.STOP -> { p.style=Paint.Style.FILL; rect(5,5,14,14,3f) }
++            Symbol.HAND -> {
++                path.reset(); path.moveTo(9f,15f); path.lineTo(9f,5f)
++                path.cubicTo(9f,2f,13f,2f,13f,5f); path.lineTo(13f,10f)
++                path.lineTo(19f,12f); path.quadTo(22f,13f,20f,17f)
++                path.lineTo(18f,21f); path.lineTo(10f,21f); path.lineTo(4f,15f)
++                path.quadTo(3f,12f,6f,13f); path.close(); c.drawPath(path,p)
++                c.drawArc(5f,-1f,17f,11f,0f,42f,false,p)
++                c.drawArc(5f,-1f,17f,11f,138f,42f,false,p)
++            }
++            Symbol.TARGET -> { ring(12,12,9f); ring(12,12,5f); dot(12,12) }
++            Symbol.SCAN -> {
++                line(3,8,3,4,8,4); line(16,4,21,4,21,8); line(3,16,3,20,8,20)
++                line(16,20,21,20,21,16); ring(12,12,4f)
++            }
++            Symbol.SHIELD -> { line(12,2,20,5,20,13,18,17,12,22,6,17,4,13,4,5,12,2); line(8,11,11,14,16,9) }
++            Symbol.CPU -> {
++                rect(5,5,14,14,3f); rect(9,9,6,6,1f)
++                for (i in 9..15 step 6) {line(2,i,5,i);line(19,i,22,i);line(i,2,i,5);line(i,19,i,22)}
++            }
++            Symbol.CLOCK -> { ring(12,12,9f); line(12,7,12,12,16,14) }
++            Symbol.CHECK -> line(4,12,10,18,20,6)
++            Symbol.ADD -> { line(4,12,20,12); line(12,4,12,20) }
++            Symbol.NEXT -> line(9,6,15,12,9,18)
++            Symbol.BACK -> line(15,6,9,12,15,18)
++            Symbol.STAR -> line(12,2,15,9,22,12,15,15,12,22,9,15,2,12,9,9,12,2)
++            Symbol.DOWNLOAD, Symbol.UPLOAD -> {
++                line(4,16,4,20,20,20,20,16);line(12,3,12,15)
++                if (type==Symbol.DOWNLOAD) line(7,10,12,15,17,10) else line(7,8,12,3,17,8)
++            }
++            Symbol.EDIT -> line(4,16,17,3,21,7,8,20,3,21,4,16,8,20)
++            Symbol.INFO -> { ring(12,12,9f); line(12,11,12,16); dot(12,7) }
++            Symbol.TRASH -> { line(3,6,21,6);line(6,6,7,21,17,21,18,6);line(9,6,9,3,15,3,15,6) }
++            Symbol.POWER -> { c.drawArc(3f,3f,21f,21f,-56f,292f,false,p); line(12,2,12,12) }
++            Symbol.CLOSE -> { line(6,6,18,18);line(18,6,6,18) }
++        }
++        c.restoreToCount(n)
++    }
++}
++
++/** Original illustration for the selected game panel. All geometry is resolution independent. */
++internal class PadArt(context: Context) : View(context) {
++    private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
++    private val outline = Path().apply {
++        moveTo(40f,44f)
++        cubicTo(20f,44f,17f,66f,10f,101f)
++        cubicTo(4f,131f,24f,136f,38f,119f)
++        lineTo(55f,100f); lineTo(105f,100f); lineTo(122f,119f)
++        cubicTo(138f,138f,156f,128f,150f,101f)
++        cubicTo(143f,66f,140f,44f,120f,44f)
++        lineTo(104f,44f); quadTo(80f,50f,56f,44f); close()
++    }
++    private val shell = LinearGradient(20f,41f,100f,129f, intArrayOf(0xfffbfbff.toInt(),
++        0xffd7d8fc.toInt(),0xff918cd5.toInt()), null, Shader.TileMode.CLAMP)
++    private val trim = LinearGradient(10f,50f,140f,112f,0xff889bff.toInt(),0xff474085.toInt(),Shader.TileMode.CLAMP)
++    private val shade = 0xff21264a.toInt()
++    private val glow = RadialGradient(80f,75f,88f,0x666b74ff,0x00000000,Shader.TileMode.CLAMP)
++    private val orb = RectF(-6f,50f,169f,102f)
++    override fun onDraw(c: Canvas) {
++        val scale = min(width / 164f, height / 150f)
++        c.translate((width - 164 * scale) / 2, (height - 150 * scale) / 2)
++        c.scale(scale, scale)
++        fun fill(color: Int) { brush.style=Paint.Style.FILL; brush.shader=null; brush.color=color }
++        fun disk(x: Float,y: Float,r: Float,color: Int) { fill(color); c.drawCircle(x,y,r,brush) }
++        fun pill(x: Float,y: Float,w: Float,h: Float,r: Float,color: Int) {
++            fill(color); c.drawRoundRect(x,y,x+w,y+h,r,r,brush)
++        }
++        fun star(x: Float,y: Float,s: Float,color: Int) {
++            fill(color); brush.strokeWidth=1.6f
++            c.drawLine(x-s,y,x+s,y,brush);c.drawLine(x,y-s,x,y+s,brush)
++        }
++        fill(Ink.paper); brush.shader=glow; c.drawCircle(80f,75f,88f,brush)
++        val level=c.save()
++        c.rotate(-26f,80f,76f)
++        fill(0x55878af5); brush.style=Paint.Style.STROKE; brush.strokeWidth=1.1f
++        c.drawOval(orb,brush)
++        c.rotate(54f,80f,76f);c.drawOval(orb,brush)
++        c.restoreToCount(level)
++        val pad=c.save()
++        c.rotate(-14f,80f,77f)
++        c.translate(2f,-5f); c.scale(.93f,.93f,80f,80f)
++        pill(28f,38f,29f,14f,6f,shade);pill(103f,38f,29f,14f,6f,shade)
++        c.translate(0f,9f);fill(0xff161d43.toInt());c.drawPath(outline,brush)
++        c.translate(0f,-3f);fill(Ink.paper);brush.shader=trim;c.drawPath(outline,brush)
++        c.translate(0f,-6f);brush.shader=shell;c.drawPath(outline,brush)
++        fill(0xb0ffffff.toInt());brush.strokeWidth=1.3f;brush.style=Paint.Style.STROKE;c.drawPath(outline,brush)
++        disk(43f,72f,19f,0xffafb6e7.toInt())
++        pill(28f,67f,30f,10f,2f,shade);pill(38f,57f,10f,30f,2f,shade)
++        pill(29f,67f,28f,1.7f,.8f,0x555c78aa);pill(38f,57f,10f,2f,1f,0x775c78aa)
++        fun key(x:Float,y:Float,col:Int) {
++            disk(x,y+1.3f,6.8f,shade); disk(x,y,5f,col); disk(x-1f,y-2f,1.2f,0xafffffff.toInt())
++        }
++        key(119f,59f,Ink.coral);key(132f,72f,Ink.mint);key(106f,72f,Ink.amber);key(119f,85f,Ink.violet)
++        pill(72f,56f,16f,5f,2.5f,shade);pill(74f,57f,12f,2f,1f,Ink.mint)
++        for(x in listOf(65f,95f)) {
++            disk(x,90f,10f,0xff818cbe.toInt()); disk(x,88f,8.8f,shade); disk(x,86f,6.5f,0xff43527f.toInt())
++        }
++        c.restoreToCount(pad)
++        star(29f,30f,4f,Ink.mint);star(151f,44f,3f,Ink.paper);star(87f,130f,4f,Ink.violet)
++        disk(64f,15f,2.2f,Ink.violet);disk(149f,116f,2f,Ink.mint);disk(10f,78f,2.1f,Ink.paper)
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/ui/ControlMap.kt b/app/src/main/java/app/gamelearner/ui/ControlMap.kt
+new file mode 100644
+index 0000000..f70aadc
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/ui/ControlMap.kt
+@@ -0,0 +1,101 @@
++package app.gamelearner.ui
++
++import android.content.Context
++import android.graphics.*
++import android.view.View
++import app.gamelearner.agent.ControlPoint
++import app.gamelearner.agent.TouchPoint
++import kotlin.math.*
++
++/** Schematic of normalized actions for one game, goal and orientation. No screenshot storage. */
++internal class ControlMap(context: Context) : View(context) {
++    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
++    private val bounds = RectF()
++    private val density = resources.displayMetrics.density
++    private var entries = emptyList<ControlPoint>()
++    private var focus = -1
++    fun display(data: List<ControlPoint>, selected: Int) {
++        entries = data
++        focus = selected
++        contentDescription = "Control map, ${data.size} examples. Green taps, gold holds, violet swipes."
++        invalidate()
++    }
++    override fun onDraw(c: Canvas) {
++        if (entries.isEmpty()) return
++        val ratio = entries.getOrElse(focus) { entries.first() }.aspect
++        val w = min(width - density * 24, (height - density * 24) * ratio)
++        if (w <= 0) return
++        val h = w / ratio
++        bounds.set((width-w)/2, (height-h)/2, (width+w)/2, (height+h)/2)
++        paint.style = Paint.Style.FILL
++        paint.color = Ink.bg
++        c.drawRoundRect(bounds, 12*density, 12*density, paint)
++        paint.style = Paint.Style.STROKE
++        paint.color = Ink.border
++        paint.strokeWidth = density
++        for (i in 1..7) {
++            val x = bounds.left + w*i/8
++            val y = bounds.top + h*i/8
++            c.drawLine(x,bounds.top,x,bounds.bottom,paint)
++            c.drawLine(bounds.left,y,bounds.right,y,paint)
++        }
++        paint.color = 0xff576783.toInt()
++        c.drawRoundRect(bounds, 12*density, 12*density, paint)
++        fun x(p: TouchPoint) = bounds.left + p.x*w
++        fun y(p: TouchPoint) = bounds.top + p.y*h
++        fun mark(item: ControlPoint, selected: Boolean) {
++            val points = item.points
++            val p = points.first()
++            paint.color = when(item.kind) { "hold" -> Ink.amber; "swipe" -> Ink.violet; else -> Ink.mint }
++            paint.alpha = if (selected) 255 else if (focus >= 0) 48 else 188
++            paint.strokeWidth = density * if (selected) 2.8f else 1.7f
++            paint.style = Paint.Style.FILL
++            c.drawCircle(x(p), y(p), density * if (selected) 4 else 3, paint)
++            paint.style = Paint.Style.STROKE
++            if (selected || item.kind == "hold") c.drawCircle(x(p),y(p),8*density,paint)
++            for(i in 1..points.lastIndex) {
++                val a = points[i-1]
++                val b = points[i]
++                c.drawLine(x(a),y(a),x(b),y(b),paint)
++                if (i == points.lastIndex) {
++                    val direction = atan2(y(b)-y(a),x(b)-x(a))
++                    for(side in -1..1 step 2) {
++                        val angle = direction + side*.65f
++                        c.drawLine(x(b),y(b),x(b)-cos(angle)*7*density,y(b)-sin(angle)*7*density,paint)
++                    }
++                }
++            }
++        }
++        entries.forEachIndexed { i, point -> if (i != focus) mark(point,false) }
++        entries.getOrNull(focus)?.let { mark(it,true) }
++    }
++}
++
++internal class OutcomeTrack(context: Context) : View(context) {
++    private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
++    private var amounts = intArrayOf()
++    private val palette = intArrayOf(Ink.mint, Ink.coral, Ink.amber, 0xff53617a.toInt())
++    fun update(progress: Int, failures: Int, noChange: Int, unknown: Int) {
++        val next = intArrayOf(progress, failures, noChange, unknown)
++        if (amounts.contentEquals(next)) return
++        amounts = next
++        contentDescription = "$progress progress, $failures failures, $noChange unchanged, $unknown uncertain"
++        invalidate()
++    }
++    override fun onDraw(c: Canvas) {
++        val sum = amounts.sum()
++        val h = height.toFloat()
++        brush.color = Ink.lifted
++        c.drawRoundRect(0f,0f,width.toFloat(),h,h/2,h/2,brush)
++        if (sum == 0) return
++        var start=0f
++        amounts.forEachIndexed { i,count ->
++            val end=start + width.toFloat()*count/sum
++            if (end>start) {
++                brush.color=palette[i]
++                c.drawRoundRect(start,0f,max(start,end-2f),h,h/2,h/2,brush)
++            }
++            start=end
++        }
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/ui/EngineIndicator.kt b/app/src/main/java/app/gamelearner/ui/EngineIndicator.kt
+deleted file mode 100644
+index 154b4d1..0000000
+--- a/app/src/main/java/app/gamelearner/ui/EngineIndicator.kt
++++ /dev/null
+@@ -1,38 +0,0 @@
+-package app.gamelearner.ui
+-
+-import android.animation.ValueAnimator
+-import android.content.Context
+-import android.graphics.Canvas
+-import android.graphics.Color
+-import android.graphics.Paint
+-import android.graphics.RectF
+-import android.os.SystemClock
+-import android.view.View
+-import app.gamelearner.agent.SessionSnapshot
+-import kotlin.math.min
+-
+-/** Drawn on demand. Animation runs only while this dashboard is visible. */
+-internal class EngineIndicator(context:Context):View(context){
+-    private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+-    private var snapshot=SessionSnapshot()
+-    private var reduce=false
+-    fun update(s:SessionSnapshot,reduced:Boolean){snapshot=s;reduce=reduced;contentDescription=if(s.running)"Engine running" else "Engine idle";invalidate()}
+-    override fun onDraw(canvas:Canvas){
+-        super.onDraw(canvas)
+-        val density=resources.displayMetrics.density
+-        val radius=min(width*.21f,height*.35f);val cx=width*.5f;val cy=height*.43f
+-        val moving=snapshot.running&&!reduce&&ValueAnimator.areAnimatorsEnabled()&&isShown&&hasWindowFocus()
+-        val angle=if(moving)(SystemClock.elapsedRealtime()%4000L)/4000f*360f else -90f
+-        val accent=if(snapshot.running)Color.rgb(118,232,212) else Color.rgb(156,177,198)
+-        paint.style=Paint.Style.STROKE;paint.strokeWidth=4*density;paint.strokeCap=Paint.Cap.ROUND
+-        paint.color=Color.rgb(47,65,84);canvas.drawCircle(cx,cy,radius,paint)
+-        paint.color=accent;canvas.drawArc(RectF(cx-radius,cy-radius,cx+radius,cy+radius),angle,105f,false,paint)
+-        paint.strokeWidth=density;paint.color=Color.rgb(68,111,125);canvas.drawCircle(cx,cy,radius*.77f,paint)
+-        paint.style=Paint.Style.FILL;paint.color=Color.rgb(25,53,63);canvas.drawCircle(cx,cy,radius*.63f,paint)
+-        paint.color=accent;paint.textAlign=Paint.Align.CENTER;paint.textSize=25*density
+-        canvas.drawText("AI",cx,cy-(paint.ascent()+paint.descent())/2,paint)
+-        paint.textSize=11*density;paint.color=Color.rgb(189,208,224)
+-        canvas.drawText(if(snapshot.running)"ENGINE ACTIVE" else "ENGINE STANDBY",cx,height-9*density,paint)
+-        if(moving)postInvalidateDelayed(50)
+-    }
+-}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 48d685b..77bb43f 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -19,8 +19,8 @@
+         <item name="android:windowLightNavigationBar">false</item>
+         <item name="android:windowActionModeOverlay">true</item>
+-        <item name="android:colorAccent">#76E8D4</item>
+-        <item name="android:windowBackground">#0B111C</item>
+-        <item name="android:statusBarColor">#0B111C</item>
+-        <item name="android:navigationBarColor">#0B111C</item>
++        <item name="android:colorAccent">#7AF2D0</item>
++        <item name="android:windowBackground">#0B0E18</item>
++        <item name="android:statusBarColor">#0B0E18</item>
++        <item name="android:navigationBarColor">#0B0E18</item>
+     </style>
+ </resources>
+diff --git a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
+new file mode 100644
+index 0000000..c30fcf5
+--- /dev/null
++++ b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
+@@ -0,0 +1,140 @@
++package app.gamelearner
++
++import android.app.Application
++import android.content.pm.ApplicationInfo
++import android.content.pm.PackageInfo
++import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.os.Looper
++import android.view.View
++import android.view.ViewGroup
++import android.widget.EditText
++import app.gamelearner.agent.*
++import app.gamelearner.game.GameProfiles
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.Robolectric
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.RuntimeEnvironment
++import org.robolectric.Shadows.shadowOf
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++import java.io.File
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [34], qualifiers = "w390dp-h844dp-xhdpi")
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++class ConsoleUiTest {
++    private val game = GameProfiles.all.first()
++    private val target = game.packageName
++    private val goal = game.defaultGoal
++    private val app: Application get() = RuntimeEnvironment.getApplication()
++    private val signature = FloatArray(ScreenFeatures.SIZE){ .5f }.apply { this[0] = .32f }
++    private val key = VisualKey.encode(IntArray(1024){ 0x3366bb })
++    private val tap = GameAction("tap",listOf(TouchPoint(.31f,.67f)),120,.95,"Test move","Example")
++
++    private fun render(root: View, name: String, width: Int = 390, height: Int = 844) {
++        val density = root.resources.displayMetrics.density
++        val w = (width*density).toInt()
++        val h = (height*density).toInt()
++        root.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),
++            View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
++        root.layout(0,0,w,h)
++        val image = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
++        root.draw(Canvas(image))
++        val dir = File("build/reports/gamelearner-ui").apply { mkdirs() }
++        File(dir,"$name.png").outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,it)) }
++        image.recycle()
++    }
++
++    @Test fun navigationSavesGoalAndPaceAndRendersAllPages() {
++        Settings(app).reduceMotion = true
++        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
++        try {
++            val activity = controller.get()
++            val root = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
++            fun nav(i: Int) = requireNotNull(root.findViewWithTag<View>("nav-$i"))
++            assertTrue(nav(0).isSelected)
++            render(root,"start")
++            render(root,"small",320,620)
++            nav(1).performClick()
++            assertTrue(nav(1).isSelected)
++            render(root,"games")
++            root.findViewWithTag<View>("pace-2").performClick()
++            root.findViewWithTag<EditText>("game-goal").setText("Find the next puzzle")
++            nav(2).performClick()
++            assertEquals(2,Settings(app).pace)
++            assertEquals("Find the next puzzle",Settings(app).goal)
++            render(root,"learning")
++            nav(3).performClick()
++            assertTrue(nav(3).isSelected)
++            render(root,"settings")
++            nav(0).performClick()
++            assertTrue(nav(0).isSelected)
++        } finally { controller.pause().stop().destroy() }
++    }
++
++    @Test fun installedGameGetsDirectWatchAndSavedControlMap() {
++        shadowOf(app.packageManager).installPackage(PackageInfo().apply {
++            packageName = target
++            applicationInfo = ApplicationInfo().apply { packageName=target }
++        })
++        Settings(app).reduceMotion = true
++        ExperienceStore(app).use { db ->
++            db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap),
++                WatchExample(signature,key,tap.copy(kind="hold",durationMs=680,points=listOf(TouchPoint(.8f,.4f)))),
++                WatchExample(signature,key,tap.copy(kind="swipe",durationMs=300,
++                    points=listOf(TouchPoint(.34f,.85f),TouchPoint(.66f,.33f))))))
++        }
++        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
++        try {
++            val root = controller.get().findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
++            render(root,"home")
++            assertTrue(requireNotNull(root.findViewWithTag<View>("watch-me")).isShown)
++            root.findViewWithTag<View>("nav-2").performClick()
++            val map = root.findViewWithTag<View>("control-map")
++            val until = System.nanoTime() + 5_000_000_000L
++            while (map.visibility != View.VISIBLE && System.nanoTime() < until) {
++                Thread.sleep(15)
++                shadowOf(Looper.getMainLooper()).idle()
++            }
++            render(root,"controls")
++            assertEquals(View.VISIBLE,map.visibility)
++            assertTrue(map.contentDescription.toString().contains("3 examples"))
++        } finally { controller.pause().stop().destroy() }
++    }
++
++    @Test fun watchUpdatesExistingMoveAndPreservesVetoAcrossReopen() {
++        val id = ExperienceStore(app).use { db ->
++            val id = db.record(target,goal,signature,tap,"ai",key)
++            db.markOutcome(id,"progress",true)
++            assertEquals(1,db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap))))
++            assertEquals(1,db.stats(target).states)
++            assertEquals(1,db.stats(target).watched)
++            assertEquals(1L,db.stats(target).positive)
++            assertTrue(db.confirmedControls(target,goal).single().watched)
++            assertTrue(db.confirmedControls(target,"Other objective").isEmpty())
++            id
++        }
++        ExperienceStore(app).use { db ->
++            db.feedback(id,false)
++            db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap)))
++            assertEquals(0,db.stats(target).watched)
++            assertTrue(db.confirmedControls(target,goal).isEmpty())
++        }
++    }
++
++    @Test fun failedBatchRollsBackAndRetryCommitsOnce() {
++        ExperienceStore(app).use { db ->
++            val valid = WatchExample(signature,key,tap)
++            val invalid = valid.copy(signature=FloatArray(2))
++            assertTrue(runCatching { db.saveLesson(target,goal,listOf(valid,invalid)) }.isFailure)
++            assertEquals(0,db.count(target))
++            assertEquals(1,db.saveLesson(target,goal,listOf(valid)))
++            assertEquals(1,db.stats(target).watched)
++            db.delete(target)
++            assertTrue(db.confirmedControls(target,goal).isEmpty())
++        }
++    }
++}
+diff --git a/app/src/test/java/app/gamelearner/agent/DashboardPolicyTest.kt b/app/src/test/java/app/gamelearner/agent/DashboardPolicyTest.kt
+new file mode 100644
+index 0000000..d162341
+--- /dev/null
++++ b/app/src/test/java/app/gamelearner/agent/DashboardPolicyTest.kt
+@@ -0,0 +1,43 @@
++package app.gamelearner.agent
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class DashboardPolicyTest {
++    @Test fun setupPrioritizesGameAndOnlyRequiresControls() {
++        assertEquals(SetupStep.SELECT_GAME, DashboardPolicy.setup(false,true))
++        assertEquals(SetupStep.SELECT_GAME, DashboardPolicy.setup(false,false))
++        assertEquals(SetupStep.ENABLE_ACCESS, DashboardPolicy.setup(true,false))
++        assertEquals(SetupStep.READY, DashboardPolicy.setup(true,true))
++    }
++
++    @Test fun aDeferredMoveExpiresExactlyAtDeadline() {
++        assertTrue(DashboardPolicy.withinTime(1199,200,1000))
++        assertFalse(DashboardPolicy.withinTime(1200,200,1000))
++        assertFalse(DashboardPolicy.withinTime(199,200,1000))
++        assertTrue(DashboardPolicy.withinTime(Long.MAX_VALUE,0,Long.MAX_VALUE))
++    }
++
++    @Test fun mapExcludesInvalidExamplesAndOtherOrientations() {
++        val p = ControlPoint("tap",listOf(TouchPoint(.5f,.75f)),.5f,120,true)
++        val l = p.copy(aspect=2.1f)
++        val mixed = listOf(p,l,p.copy(aspect=Float.NaN),p.copy(points=emptyList()),
++            p.copy(points=listOf(TouchPoint(1.1f,.3f))))
++        assertEquals(listOf(p),DashboardPolicy.mapGroup(mixed,false))
++        assertEquals(listOf(l),DashboardPolicy.mapGroup(mixed,true))
++    }
++
++    @Test fun failedSaveCanRetryTheSameLesson() {
++        val p = TouchPoint(.6f,.5f)
++        val screen = WatchScreen(FloatArray(ScreenFeatures.SIZE){ .5f },VisualKey.encode(IntArray(1024)),
++            ContextPolicy.inspect(emptyList()),BannerBands(),0,10)
++        val lesson = WatchLesson()
++        assertTrue(lesson.add(screen,requireNotNull(WatchPolicy.stroke(listOf(p,p),120,1080,2400,10))))
++        val batch = lesson.snapshot()
++        assertEquals(1,lesson.size)
++        assertEquals(batch,lesson.snapshot())
++        assertEquals(batch,lesson.finish(true))
++        assertEquals(0,lesson.size)
++        assertEquals(1,batch.size)
++    }
++}
