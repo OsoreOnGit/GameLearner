@@ -122,7 +122,7 @@ index 1882d25..6ac9d29 100644
                  runOnUiThread { toast("Memory exported.") }
              } catch (error: Exception) { runOnUiThread { toast("Export failed: " + error.message) } }
 diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
-index 9951a0d..0fbd51d 100644
+index 9951a0d..f9da7a6 100644
 --- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
 +++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
 @@ -74,4 +74,6 @@ class PlayerService : AccessibilityService() {
@@ -132,7 +132,15 @@ index 9951a0d..0fbd51d 100644
 +    private var skipDecision: (() -> Unit)? = null
      private var decision: (() -> Unit)? = null
      private var decisionDiscard: (() -> Unit)? = null
-@@ -597,39 +599,27 @@ class PlayerService : AccessibilityService() {
+@@ -352,5 +354,6 @@ class PlayerService : AccessibilityService() {
+             if (node.windowId != frame.windowId || (pkg != null && pkg != frame.packageName)) continue
+             if (node.isPassword || node.isEditable) {
+-                if (controller.watch != null && node.isVisibleToUser) error("Input field visible. Lesson stopped.")
++                if (node.isVisibleToUser && (node.isPassword || controller.watch != null))
++                    error("Input field visible. Close it before continuing.")
+                 continue
+             }
+@@ -597,39 +600,27 @@ class PlayerService : AccessibilityService() {
              return
          }
 -        if (action.kind !in listOf("tap", "hold", "swipe") ||
@@ -185,7 +193,7 @@ index 9951a0d..0fbd51d 100644
 +        val gesture = builder.build()
          val token = sessionEpoch.get()
          val expectedId = window.id
-@@ -671,5 +661,7 @@ class PlayerService : AccessibilityService() {
+@@ -671,5 +662,7 @@ class PlayerService : AccessibilityService() {
              val region = Region()
              now.getRegionInScreen(region)
 -            val segments = if (projected.size == 1) listOf(projected.single() to projected.single()) else projected.zipWithNext()
@@ -194,14 +202,14 @@ index 9951a0d..0fbd51d 100644
 +            }
              val inside = segments.all { (a, b) ->
                  val samples = max(1, (max(abs(a.first - b.first), abs(a.second - b.second)) / 8).roundToInt())
-@@ -687,5 +679,5 @@ class PlayerService : AccessibilityService() {
+@@ -687,5 +680,5 @@ class PlayerService : AccessibilityService() {
                  }, handler)
                  if (!accepted) finish(false, "Android rejected dispatchGesture. Check Accessibility permissions.")
 -                else handler.postDelayed({ finish(false, "Android did not acknowledge the gesture.") }, action.durationMs + 1800L)
 +                else handler.postDelayed({ finish(false, "Android did not acknowledge the gesture.") }, action.totalMs + 1800L)
              } catch (error: Throwable) {
                  finish(false, PlayController.explain(error))
-@@ -760,6 +752,13 @@ class PlayerService : AccessibilityService() {
+@@ -760,6 +753,13 @@ class PlayerService : AccessibilityService() {
          }.apply { isEnabled = false; alpha = .45f }
          executeButton = execute
 -        val feedback = rowOf(miniButton("Good") { controller.feedback(true) },
@@ -217,20 +225,20 @@ index 9951a0d..0fbd51d 100644
 +        approval.visibility = View.GONE
          val teach = rowOf(miniButton("Teach") { controller.teach() },
              if (profile?.id == "practice") miniButton("Tap test") { testPracticeTap() }
-@@ -783,5 +782,5 @@ class PlayerService : AccessibilityService() {
+@@ -783,5 +783,5 @@ class PlayerService : AccessibilityService() {
              val compact = visionSettings.compactControls
              tools.text = if (compact) "Tools" else "Less"
 -            feedback.visibility = if (compact && decision == null) View.GONE else View.VISIBLE
 +            feedback.visibility = if (compact || decision != null) View.GONE else View.VISIBLE
              teach.visibility = if (compact) View.GONE else View.VISIBLE
              vision.visibility = teach.visibility
-@@ -793,4 +792,5 @@ class PlayerService : AccessibilityService() {
+@@ -793,4 +793,5 @@ class PlayerService : AccessibilityService() {
          }
          column.addView(rowOf(play,tools,miniButton("Stop") { stopPlaying() }))
 +        column.addView(approval)
          column.addView(feedback)
          column.addView(teach)
-@@ -849,6 +849,8 @@ class PlayerService : AccessibilityService() {
+@@ -849,6 +850,8 @@ class PlayerService : AccessibilityService() {
      }
 
 -    fun offerDecision(onDiscard: ()->Unit={}, callback: () -> Unit) {
@@ -240,7 +248,7 @@ index 9951a0d..0fbd51d 100644
 +        ratingRow?.visibility = View.GONE
          decision=callback;decisionDiscard=onDiscard;executeButton?.isEnabled=true
          // A reviewed suggestion must remain reachable even in compact mode.
-@@ -859,10 +861,10 @@ class PlayerService : AccessibilityService() {
+@@ -859,10 +862,10 @@ class PlayerService : AccessibilityService() {
          val discard=decisionDiscard
          decisionDiscard=null;decision=null;executeButton?.isEnabled=false
 +        skipDecision = null
@@ -255,7 +263,7 @@ index 9951a0d..0fbd51d 100644
 +            if (visionSettings.compactControls) overlayText?.maxLines = 2
          }
          discard?.invoke()
-@@ -872,5 +874,5 @@ class PlayerService : AccessibilityService() {
+@@ -872,5 +875,5 @@ class PlayerService : AccessibilityService() {
          clearDecision()
          overlay?.let { runCatching { windowsManager.removeView(it) } }
 -        overlay = null; overlayText = null; playButton = null; executeButton = null; decision = null
@@ -402,7 +410,7 @@ index fbbbed7..5cefec2 100644
                  reason = bounded(memory.action.reason, 100, 160),
 diff --git a/app/src/main/java/app/gamelearner/agent/ButtonSignals.kt b/app/src/main/java/app/gamelearner/agent/ButtonSignals.kt
 new file mode 100644
-index 0000000..2bf0270
+index 0000000..871e88d
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/agent/ButtonSignals.kt
 @@ -0,0 +1,63 @@
@@ -423,7 +431,7 @@ index 0000000..2bf0270
 +
 +    fun observe(now: WatchScreen): Pair<WatchScreen,GameAction>? {
 +        if (now.context.loading || now.context.phase != "unknown" || now.context.tutorial ||
-+            WatchPolicy.restricted(now) || !VisualKey.valid(now.key)) { clear(); return null }
++            WatchPolicy.restricted(now.context) || !VisualKey.valid(now.key)) { clear(); return null }
 +        val a = older
 +        val b = last
 +        older = last
@@ -532,7 +540,7 @@ index 5c6dee0..92bca05 100644
          if(action.points.isEmpty())return false
          val path=action.points
 diff --git a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
-index 3e588d9..faf69dc 100644
+index 3e588d9..43e359d 100644
 --- a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
 +++ b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
 @@ -10,5 +10,5 @@ import org.json.JSONObject
@@ -569,7 +577,24 @@ index 3e588d9..faf69dc 100644
 +        db.execSQL("CREATE INDEX restore_lookup ON experiences(game,goal,substr(visual_key,1,48))")
      }
 
-@@ -83,11 +95,16 @@ class ExperienceStore(context: Context) :
+@@ -71,4 +83,16 @@ class ExperienceStore(context: Context) :
+         require(visualKey.isEmpty() || VisualKey.valid(visualKey))
+         loadScope(game, goal)
++        // A replay that still meets the original recognition thresholds keeps the
++        // demonstration ID. Scoring a near-duplicate would disconnect its next step.
++        if (source == "memory" && visualKey.isNotEmpty()) {
++            val demonstrated = cache.asSequence().filter { row ->
++                val r = row.candidate.recall
++                r.source == WatchPolicy.SOURCE && r.good > 0 && r.bad == 0 &&
++                    r.action.kind == action.kind && r.action.points == action.points &&
++                    r.action.durationMs == action.durationMs && r.action.second == action.second
++            }.map { it.candidate.recall.copy(similarity=ScreenFeatures.similarity(it.signature,signature)) }
++                .filter { AdaptivePolicy.matches(it,visualKey) }.maxByOrNull { it.similarity }
++            if (demonstrated != null) return demonstrated.id
++        }
+         // Merge very close recurring state/action pairs rather than fill memory with duplicates.
+         val existing = if (visualKey.isEmpty()) null else cache.firstOrNull {
+@@ -83,11 +107,16 @@ class ExperienceStore(context: Context) :
              val id = existing.candidate.recall.id
              if (WatchPolicy.confirmed(source)) {
 -                // Preserve the original ID, run history and any veto if a player
@@ -593,14 +618,15 @@ index 3e588d9..faf69dc 100644
 +                hintCache = null
              }
              return id
-@@ -138,5 +155,15 @@ class ExperienceStore(context: Context) :
+@@ -138,5 +167,16 @@ class ExperienceStore(context: Context) :
          db.beginTransaction()
          try {
 -            for (m in moves) ids += record(game, goal, m.signature, m.action, WatchPolicy.SOURCE, m.key)
 +            var last = 0L
 +            for (m in moves) {
 +                require(m.action.validGesture() && VisualKey.valid(m.key))
-+                val id = record(game,goal,m.signature,m.action,if (m.visual) ButtonSignals.SOURCE else WatchPolicy.SOURCE,m.key)
++                val move = if (m.visual) m.action else RepeatedControls.tagged(m.action,m.control)
++                val id = record(game,goal,m.signature,move,if (m.visual) ButtonSignals.SOURCE else WatchPolicy.SOURCE,m.key)
 +                if (!m.visual && m.follows && last > 0 && last != id) {
 +                    db.execSQL("INSERT OR IGNORE INTO watch_next(first_id,next_id,seen) VALUES(?,?,0)",arrayOf(last,id))
 +                    db.execSQL("UPDATE watch_next SET seen=min(seen+1,1000000) WHERE first_id=? AND next_id=?",arrayOf(last,id))
@@ -610,7 +636,7 @@ index 3e588d9..faf69dc 100644
 +            }
              db.setTransactionSuccessful()
          } finally {
-@@ -146,4 +173,25 @@ class ExperienceStore(context: Context) :
+@@ -146,4 +186,35 @@ class ExperienceStore(context: Context) :
      }
 
 +    // Every step still needs its own eligible visual match. A link can only rank those matches.
@@ -634,16 +660,26 @@ index 3e588d9..faf69dc 100644
 +        "WHERE a.game=? AND a.goal=? AND a.good>0 AND a.bad=0 AND b.good>0 AND b.bad=0 AND b.auto_bad<b.auto_good+2",
 +        arrayOf(game,goal)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
 +
++    internal fun repeatedControl(game: String, goal: String, aspect: Float, scene: GameContext,
++                                 rejected: (GameAction) -> Boolean): GameAction? {
++        loadScope(game,goal)
++        val observations = cache.asSequence().filter { kotlin.math.abs(it.signature[0]-aspect) <= .012f }
++            .map { it.candidate.recall }.filter {
++                it.source==WatchPolicy.SOURCE || it.bad>0 || it.autoBad>=it.autoGood+2
++            }.toList()
++        return RepeatedControls.suggest(scene,observations,rejected)
++    }
++
      internal fun watchedHints(game: String, goal: String): String {
          loadScope(game, goal)
-@@ -201,5 +249,5 @@ class ExperienceStore(context: Context) :
+@@ -201,5 +272,5 @@ class ExperienceStore(context: Context) :
                      fun long(name: String) = cursor.getLong(cursor.getColumnIndexOrThrow(name))
                      fun count(name: String) = long(name).coerceIn(0, 1_000_000).toInt()
 -                    val recall = Recall(long("id"), GameAction.parse(str("action")), 0.0,
 +                    val recall = Recall(long("id"), GameAction.fromMemory(str("action")), 0.0,
                          count("good"), count("bad"), str("source"),
                          str("outcome").takeIf { it in OUTCOMES } ?: "unknown",
-@@ -268,13 +316,13 @@ class ExperienceStore(context: Context) :
+@@ -268,13 +339,13 @@ class ExperienceStore(context: Context) :
          val result = mutableListOf<ControlPoint>()
          readableDatabase.rawQuery("SELECT action,signature,source FROM experiences " +
 -            "WHERE game=? AND goal=? AND good>0 AND bad=0 ORDER BY id DESC LIMIT 80",
@@ -660,7 +696,7 @@ index 3e588d9..faf69dc 100644
 +                            action.totalMs, c.getString(2) == WatchPolicy.SOURCE,action.second?.points.orEmpty())
                  }.getOrNull()
                  if (point != null) result.add(point)
-@@ -307,22 +355,26 @@ class ExperienceStore(context: Context) :
+@@ -307,22 +378,26 @@ class ExperienceStore(context: Context) :
          writableDatabase.delete("experiences", "game = ?", arrayOf(game))
          invalidateCache()
 -        invalidateCache()
@@ -699,7 +735,7 @@ index 3e588d9..faf69dc 100644
 +                        put("action", JSONObject(GameAction.fromMemory(str("action")).toJson()))
                          put("source", str("source"))
                          put("human_good", long("good"))
-@@ -333,41 +385,40 @@ class ExperienceStore(context: Context) :
+@@ -333,41 +408,40 @@ class ExperienceStore(context: Context) :
                          put("visual_key", str("visual_key"))
                          put("created_at_ms", long("created_at"))
 -                    })
@@ -769,14 +805,14 @@ index 3e588d9..faf69dc 100644
 +                val parsed=GameAction.fromMemory(row.getJSONObject("action").toString())
                  require(parsed.kind in setOf("tap","hold","swipe")) { "Backup contains an invalid gesture." }
                  val action=parsed.toJson()
-@@ -375,5 +426,5 @@ class ExperienceStore(context: Context) :
+@@ -375,5 +449,5 @@ class ExperienceStore(context: Context) :
                  require(key.isEmpty()||VisualKey.valid(key)) { "Backup contains an invalid visual key." }
                  fun count(name:String):Int{
 -                    val n=row.optLong(name,0L)
 +                    val n = if (row.has(name)) row.get(name).toString().toLongOrNull() ?: throw IllegalArgumentException("Invalid counter") else 0L
                      require(n in 0L..1000000L) { "Invalid evidence counter." }
                      return n.toInt()
-@@ -387,29 +438,51 @@ class ExperienceStore(context: Context) :
+@@ -387,29 +461,51 @@ class ExperienceStore(context: Context) :
                  val outcome=row.optString("observed_outcome","unknown")
                  require(outcome in OUTCOMES) { "Invalid outcome." }
 -                val match=arrayOf(game,goal,sig,action,key)
@@ -1090,7 +1126,7 @@ index 0000000..1bd1866
 +    }
 +}
 diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
-index b857374..2726b0f 100644
+index b857374..4a1bec5 100644
 --- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
 +++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
 @@ -274,4 +274,5 @@ class PlayController(private val service: PlayerService) {
@@ -1138,7 +1174,7 @@ index b857374..2726b0f 100644
 +                fun rejectedMove(a: GameAction) = !frame.bands.permits(a) || trials.skipped(key,context,a) ||
                      prior.history(a) == MoveHistory.AVOID ||
                      AdaptivePolicy.rejected(a, memories, key) ||
-@@ -344,7 +352,15 @@ class PlayController(private val service: PlayerService) {
+@@ -344,7 +352,20 @@ class PlayController(private val service: PlayerService) {
                      ContextPolicy.taughtTutorial(context, memories, prior, key, ::rejectedMove) else null
                  val menuMove = if (tutorial) null else VisionMenu.pick(words, menuPhase)?.takeUnless(::rejectedMove)
 -                val known = if (yarnGame || tutorial || menuPhase != "unknown" || discoveryEnabled && stalled >= 2) null
@@ -1155,27 +1191,35 @@ index b857374..2726b0f 100644
 +                    it.source == ButtonSignals.SOURCE && it.bad == 0 && AdaptivePolicy.matches(it,key) &&
 +                        !rejectedMove(it.action) && ButtonSignals.supports(context,it.action)
 +                } else null
++                val repeated = if (known == null && clue == null && !yarnGame && game.id != "practice" &&
++                    !tutorial && menuPhase=="unknown" && safeContext==null &&
++                    (review || !settings.hasGameModel(game.packageName))) {
++                    memory.repeatedControl(game.packageName,memoryGoal(game,requestedGoal),signature[0],context,::rejectedMove)
++                } else null
                  val discovering=discoveryEnabled && (tutorial || stalled>=2 || known==null)
                  // Audit the last model move when needed, and periodically audit remembered actions.
-@@ -460,7 +476,10 @@ class PlayController(private val service: PlayerService) {
+@@ -460,7 +481,13 @@ class PlayController(private val service: PlayerService) {
                      SessionMonitor.phase(menuPhase)
                      if(previous!=null)resolve(if(menuPhase=="win")"progress" else if(menuPhase=="loss")"failure" else "unknown")
 +                } else if (clue != null) {
 +                    action = clue.action
 +                    source = ButtonSignals.SOURCE
++                } else if (repeated != null) {
++                    action = repeated
++                    source = RepeatedControls.SOURCE
                  } else if (known != null && ((!needAudit && prior.history(known.action) != MoveHistory.RECHECK) ||
                      !settings.hasGameModel(game.packageName))) {
 -                    val reason = when (prior.history(known.action)) {
 +                    val reason = if (linked != null) "Matched the next step you showed." else when (prior.history(known.action)) {
                          MoveHistory.TAUGHT -> "Recalled your confirmed move."
                          MoveHistory.RELIABLE -> "This move worked in two prior sessions."
-@@ -613,7 +632,16 @@ class PlayController(private val service: PlayerService) {
+@@ -613,7 +640,16 @@ class PlayController(private val service: PlayerService) {
              frame.bitmap.recycle(); retry(token, "Uncertain action · ${action.reason}"); return
          }
 -        if (review) {
 -            service.setStatus("Suggested ${action.kind} · ${action.reason}")
 -            service.offerDecision(onDiscard={if(!frame.bitmap.isRecycled)frame.bitmap.recycle()}) { if (isCurrent(token)) perform(token, game, frame, signature, key, action, source)
-+        if (review || source == ButtonSignals.SOURCE) {
++        if (review || source == ButtonSignals.SOURCE || source == RepeatedControls.SOURCE) {
 +            val gesture = if (action.second != null) "two fingers" else action.kind
 +            service.setStatus("Suggested $gesture · ${action.reason}")
 +            service.offerDecision(onDiscard={if(!frame.bitmap.isRecycled)frame.bitmap.recycle()},onSkip={
@@ -1189,26 +1233,102 @@ index b857374..2726b0f 100644
 +            }) { if (isCurrent(token)) perform(token, game, frame, signature, key, action, source)
                  else if (!frame.bitmap.isRecycled) frame.bitmap.recycle() }
          } else {
-@@ -639,4 +667,5 @@ class PlayController(private val service: PlayerService) {
+@@ -639,4 +675,6 @@ class PlayController(private val service: PlayerService) {
                          val stable = current.windowId == frame.windowId && current.rotation == frame.rotation &&
                              current.bounds == frame.bounds && current.bands == frame.bands && current.bands.permits(action) &&
 +                            (source != ButtonSignals.SOURCE || ButtonSignals.supports(fresh,action)) &&
++                            (source != RepeatedControls.SOURCE || RepeatedControls.supports(fresh,action)) &&
                              VisionPolicy.recheck(lastContext, fresh, action) &&
                              SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.dynamic)
-@@ -668,4 +697,5 @@ class PlayController(private val service: PlayerService) {
+@@ -668,4 +706,5 @@ class PlayController(private val service: PlayerService) {
          val activeLabSession=labSession
          val activeLabGoal=labGoal
 +        lastRecordId = null
          service.setStatus("Acting · ${action.kind} · ${action.reason}")
          service.performGameAction(game.packageName, frame, action, stillAllowed = { actionAllowed(token) }) { success, message ->
-@@ -687,5 +717,6 @@ class PlayController(private val service: PlayerService) {
+@@ -687,5 +726,6 @@ class PlayController(private val service: PlayerService) {
                      val before = lastContext
                      if(settings.discoverControls && game.id!="practice")trials.record(key,before,action)
 -                    val id = memory.record(game.packageName, memoryGoal(game, actionGoal), signature, action, source, key)
 +                    val id = memory.record(game.packageName, memoryGoal(game, actionGoal), signature, action,
-+                        if (source == ButtonSignals.SOURCE) WatchPolicy.SOURCE else source, key)
++                        if (source == ButtonSignals.SOURCE || source == RepeatedControls.SOURCE) WatchPolicy.SOURCE else source, key)
                      val attempt=if(activeLabSession.isNotBlank())LearningLab.newId() else ""
                      if(attempt.isNotBlank())runCatching{lab.move(attempt,activeLabSession,game.packageName,activeLabGoal,source,action,id)}
+diff --git a/app/src/main/java/app/gamelearner/agent/RepeatedControls.kt b/app/src/main/java/app/gamelearner/agent/RepeatedControls.kt
+new file mode 100644
+index 0000000..9812142
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/RepeatedControls.kt
+@@ -0,0 +1,69 @@
++package app.gamelearner.agent
++
++import kotlin.math.abs
++
++/** A named control may remain in place while the level behind it changes.
++ * Store only a game verb from this fixed vocabulary and never an arbitrary screen label.
++ * A suggestion transferred to a different scene always needs a current user decision.
++ */
++internal object RepeatedControls {
++    const val SOURCE = "control-review"
++    private const val PREFIX = "Watched button: "
++    private val verbs = setOf("jump","attack","fire","shoot","dodge","roll","block","dash","run",
++        "sprint","aim","reload","crouch","slide","brake","accelerate","boost","move","rotate","defend")
++
++    private fun controls(c: GameContext): List<Pair<String,ScreenWord>> {
++        if (c.loading || c.tutorial || c.phase != "unknown" || WatchPolicy.restricted(c)) return emptyList()
++        return c.words.filter { w ->
++            !w.fragment && !w.visualHint && !w.adSurface && (w.nativeClickable || w.outlined) &&
++                w.width in 2..44 && w.h in 2..20 && w.x in 4..96 && w.y in 5..95 &&
++                !FreeMenuPolicy.risky(w.text)
++        }.mapNotNull { w ->
++            val verb = FreeMenuPolicy.normalize(w.text).removeSuffix(" button")
++            if (verb in verbs) verb to w else null
++        }
++    }
++
++    fun identity(c: GameContext, a: GameAction): String? {
++        if (a.extended || a.kind !in setOf("tap","hold") || DecisionGuard.riskyTarget(c.words,a)) return null
++        val p = a.points.singleOrNull() ?: return null
++        return controls(c).filter { (_,w) ->
++            abs(w.x-100*p.x) <= minOf(2f,w.width/2f) && abs(w.y-100*p.y) <= minOf(2f,w.h/2f)
++        }.map { it.first }.distinct().singleOrNull()
++    }
++
++    fun tagged(action: GameAction, verb: String?) =
++        if (verb != null && verb in verbs) action.copy(stateSummary=PREFIX+verb) else action
++
++    fun supports(c: GameContext, a: GameAction): Boolean {
++        val verb = identity(c,a) ?: return false
++        return a.stateSummary == PREFIX+verb && controls(c).count { it.first == verb } == 1
++    }
++
++    fun suggest(c: GameContext, memories: List<Recall>, excluded: (GameAction) -> Boolean): GameAction? {
++        val buttons = controls(c).groupBy { it.first }
++        if (buttons.isEmpty()) return null
++        val vetoes = memories.filter { it.bad > 0 || it.autoBad >= it.autoGood+2 }
++        for ((verb, matches) in buttons) {
++            val w = matches.singleOrNull()?.second ?: continue
++            val tag = PREFIX+verb
++            val examples = memories.filter {
++                val a = it.action
++                val p = a.points.singleOrNull()
++                it.source == WatchPolicy.SOURCE && it.good > 0 && it.bad == 0 && it.autoBad <= 1 &&
++                    a.stateSummary == tag && !a.extended && a.kind in setOf("tap","hold") &&
++                    p != null && abs(w.x-p.x*100) <= 5 && abs(w.y-p.y*100) <= 5 && VisualKey.valid(it.visualKey)
++            }
++            val first = examples.firstOrNull() ?: continue
++            val a = first.action
++            if (examples.none { it.id != first.id && AdaptivePolicy.sameAction(a,it.action) &&
++                    VisualKey.distance(first.visualKey,it.visualKey) > .022 }) continue
++            val proposed = a.copy(points=listOf(TouchPoint(w.x/100f,w.y/100f)),confidence=.8,
++                reason="You used $verb on different screens. Try it here at ${w.x}%, ${w.y}%?")
++            if (vetoes.any { it.action.stateSummary == tag || AdaptivePolicy.sameAction(it.action,a) ||
++                    AdaptivePolicy.sameAction(it.action,proposed) }) continue
++            if (supports(c,proposed) && !excluded(proposed)) return proposed
++        }
++        return null
++    }
++}
 diff --git a/app/src/main/java/app/gamelearner/agent/SceneGuard.kt b/app/src/main/java/app/gamelearner/agent/SceneGuard.kt
 index 09a1b33..ce9288f 100644
 --- a/app/src/main/java/app/gamelearner/agent/SceneGuard.kt
@@ -1410,17 +1530,18 @@ index 0000000..754b3fe
 +    }
 +}
 diff --git a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
-index 66ac0ab..f9d5680 100644
+index 66ac0ab..3f6076e 100644
 --- a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
 +++ b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
-@@ -5,5 +5,5 @@ import kotlin.math.roundToInt
+@@ -5,5 +5,6 @@ import kotlin.math.roundToInt
 
  /** Only these compact examples may leave the current lesson. Never retain the game image or OCR. */
 -internal data class WatchExample(val signature: FloatArray, val key: String, val action: GameAction)
-+internal data class WatchExample(val signature: FloatArray, val key: String, val action: GameAction, val follows: Boolean = false, val visual: Boolean = false)
++internal data class WatchExample(val signature: FloatArray, val key: String, val action: GameAction, val follows: Boolean = false, val visual: Boolean = false,
++    val control: String? = null)
 
  internal data class WatchScreen(val signature: FloatArray, val key: String, val context: GameContext,
-@@ -15,11 +15,19 @@ internal class WatchLesson {
+@@ -15,11 +16,20 @@ internal class WatchLesson {
      private val examples = ArrayList<WatchExample>()
      val size get() = examples.size
 +    val clues get() = examples.count { it.visual }
@@ -1440,17 +1561,18 @@ index 66ac0ab..f9d5680 100644
 +            if (previous < examples.size) examples[previous] = examples[previous].copy(follows=false)
 +        }
 +        examples.add(WatchExample(screen.signature.copyOf(),screen.key,action,
-+            !visual && follows && examples.lastOrNull()?.visual == false,visual))
++            !visual && follows && examples.lastOrNull()?.visual == false,visual,
++            if (visual) null else RepeatedControls.identity(screen.context,action)))
          return true
      }
-@@ -50,5 +58,5 @@ internal object WatchPolicy {
+@@ -50,5 +60,5 @@ internal object WatchPolicy {
      fun allowed(screen: WatchScreen, action: GameAction): Boolean {
          if (screen.context.loading || restricted(screen.context) || !screen.bands.permits(action) ||
 -            action.durationMs !in 80L..1200L || action.points.any { it.x !in .02f.. .98f || it.y !in .02f.. .98f })
 +            !action.validGesture() || action.points.any { it.x !in .02f.. .98f || it.y !in .02f.. .98f })
              return false
          val shape = when (action.kind) {
-@@ -100,5 +108,5 @@ internal object WatchPolicy {
+@@ -100,5 +110,5 @@ internal object WatchPolicy {
          for (r in memories) {
              val move = r.action
 -            if (r.source != SOURCE || r.good == 0 || !VisualKey.valid(r.visualKey) ||
@@ -1770,10 +1892,10 @@ index 0282958..8ef5dff 100644
      <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
          <item name="android:fontFamily">sans</item>
 diff --git a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
-index 8dc0106..5629f40 100644
+index 8dc0106..8e4240f 100644
 --- a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
 +++ b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
-@@ -214,4 +214,110 @@ class ConsoleUiTest {
+@@ -214,4 +214,128 @@ class ConsoleUiTest {
      }
 
 +    @Test fun preciseDemoReplacesAiAndNeighboringButtonsRemainDistinct() {
@@ -1790,6 +1912,24 @@ index 8dc0106..5629f40 100644
 +            db.feedback(db.nextMoves(target,goal,id).single(),false)
 +            assertTrue(db.nextMoves(target,goal,id).isEmpty())
 +            assertEquals(0,db.linkCount(target,goal))
++        }
++    }
++
++    @Test fun recalledControlsPreserveFollowUpWhenTheBackgroundChangesSlightly() {
++        val other = tap.copy(points=listOf(TouchPoint(.81f,.67f)))
++        ExperienceStore(app).use { db ->
++            db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap,control="jump"),
++                WatchExample(signature,key,other,follows=true)))
++            val drifted = signature.copyOf().apply { for (i in 1..160) this[i] += .009f }
++            val changed = VisualKey.encode(IntArray(1024){if (it < 24) 0xffffff else 0x3366bb})
++            val id = db.record(target,goal,drifted,tap,"memory",changed)
++            assertEquals(1,db.nextMoves(target,goal,id).size)
++            assertEquals(2,db.count(target))
++            val scene = ContextPolicy.inspect(listOf(ScreenWord("Jump",31,67,5,nativeClickable=true,width=10)))
++            db.saveLesson(target,goal,listOf(WatchExample(signature,VisualKey.encode(IntArray(1024){0x555555}),tap,control="jump")))
++            assertNotNull(db.repeatedControl(target,goal,.32f,scene){ false })
++            assertNull(db.repeatedControl(target,goal,.68f,scene){ false })
++            assertNull(db.repeatedControl(target,"Other",.32f,scene){ false })
 +        }
 +    }
 +
@@ -1886,10 +2026,10 @@ index 8dc0106..5629f40 100644
          ExperienceStore(app).use { db ->
 diff --git a/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt b/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt
 new file mode 100644
-index 0000000..a6960b9
+index 0000000..2e1e03e
 --- /dev/null
 +++ b/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,181 @@
 +package app.gamelearner.agent
 +
 +import org.junit.Assert.*
@@ -2035,6 +2175,29 @@ index 0000000..a6960b9
 +        assertFalse(trials.avoided(key,frame.context,tap))
 +        trials.reset()
 +        assertFalse(trials.skipped(key,frame.context,next))
++    }
++
++    @Test fun changedLevelNeedsTwoExamplesAndOneMatchingControlWithoutVetoes() {
++        val lesson = WatchLesson()
++        lesson.add(frame,tap)
++        val verb = lesson.snapshot().single().control
++        assertEquals("jump",verb)
++        assertNull(RepeatedControls.identity(ContextPolicy.inspect(listOf(jump.copy(text="Custom label"))),tap))
++        val a = Recall(1L,RepeatedControls.tagged(tap,verb),1.0,1,0,WatchPolicy.SOURCE,"unknown",visualKey=key)
++        val b = a.copy(id=2L,visualKey=VisualKey.encode(IntArray(1024){0x335599}))
++        val moved = frame.context.copy(words=listOf(jump.copy(x=33)))
++        fun find(ctx: GameContext,vararg examples: Recall) = RepeatedControls.suggest(ctx,examples.toList()) { false }
++        assertNull(find(moved,a))
++        assertNull(find(moved,a,a.copy(id=3L)))
++        val suggestion = requireNotNull(find(moved,a,b))
++        assertEquals(TouchPoint(.33f,.7f),suggestion.points.single())
++        assertTrue(RepeatedControls.supports(moved,suggestion))
++        assertFalse(RepeatedControls.supports(moved.copy(words=listOf(fire)),suggestion))
++        assertNull(find(moved.copy(words=listOf(jump,jump.copy(x=47))),a,b))
++        assertNull(find(moved,a,b,a.copy(id=4L,bad=1)))
++        assertNull(find(moved.copy(phase="blocked"),a,b))
++        assertNull(find(moved.copy(words=listOf(jump,ScreenWord("Buy coins",32,71,6))),a,b))
++        assertNull(RepeatedControls.suggest(moved,listOf(a,b)) { true })
 +    }
 +
 +    @Test fun linkRequiresConfirmedEligibleSceneAndHonorsCorrections() {

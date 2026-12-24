@@ -7,6 +7,7 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 - Watch holds recent button events while it reads a new frame. Each click still needs a matching button on an earlier screen. Saving a demonstration corrects the coordinates and timing of a closely matched AI suggestion while preserving previous ratings. Nearby small buttons can stay separate.
 - Vision looks for neutral and outlined controls, and uses finer detail on small or sparse screens. A small Shop shortcut alongside gameplay indicators can stay visible while you play. It remains off limits along with payment prompts and detected ads.
 - **Learning** shows how many steps are linked and how many visual clues await review. The map can show both fingers. Only confirmed gestures appear there.
+- When you show the same labeled control on two different screens, Play can suggest it on another level. The button must be visible and near its usual position. This works with common gameplay labels such as Jump and Dodge during review or without a local model. You approve each new match before the gesture is sent.
 - In review, **Skip** passes over the suggestion and **Do it** accepts it. **Last good** and **Last wrong** apply to the move that already ran. A new level or a return to gameplay after a move can separate consecutive victories.
 
 ## Find your way around
