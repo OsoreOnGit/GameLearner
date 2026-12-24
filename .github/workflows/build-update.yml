@@ -158,7 +158,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo 'b550fb534723f11906ea72c621d3beeeef97f8518ec4746ca76a81c51bfecfae  patches/v27/game-playlists.patch' | sha256sum --check
+          echo 'c39c0933331cc7862cbd80cba8ad4024c19753efbe9935ff318b7aeac6888d80  patches/v27/game-playlists.patch' | sha256sum --check
           patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v27/game-playlists.patch
           patch --batch --fuzz=0 -p1 -d GameLearner < patches/v27/game-playlists.patch
           grep -Fq 'versionCode = 28' GameLearner/app/build.gradle.kts

@@ -22,7 +22,7 @@ index 9f63155..95705de 100644
          <activity android:name=".PracticeActivity" android:exported="false" />
          <service
 diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
-index ef83824..3228c04 100644
+index ef83824..62b80ba 100644
 --- a/app/src/main/java/app/gamelearner/MainActivity.kt
 +++ b/app/src/main/java/app/gamelearner/MainActivity.kt
 @@ -59,4 +59,6 @@ class MainActivity : Activity() {
@@ -154,6 +154,24 @@ index ef83824..3228c04 100644
 +
      private fun saveGoal() {
          if (::goalInput.isInitialized && ::settings.isInitialized) settings.goal = goalInput.text.toString()
+@@ -905,5 +937,5 @@ class MainActivity : Activity() {
+         if (service == null) { enableButton.performClick(); return }
+         if (mode == LaunchMode.PLAY && !settings.hasGameModel(game.packageName)) {
+-            toast("No local model. Play can still read supported spools, buttons and tutorials.")
++            toast("Autoplay is using visible controls, puzzle rules and saved moves.")
+         }
+         service.begin(game, settings.goal, mode)
+@@ -928,8 +960,8 @@ class MainActivity : Activity() {
+         readiness.addView(linkRow(if (enabled) Symbol.CHECK else Symbol.SHIELD,
+             if (enabled) "Controls enabled" else "Enable game controls",
+-            if (enabled) "Manage screen and touch access" else "Required for Watch, Play and Practice",
++            if (enabled) "Manage screen and touch access" else "Required for Watch, Autoplay and Practice",
+             if (enabled) accent else Ink.amber) { if (enabled) showTab(3,true,accessCard) else enableButton.performClick() })
+         readiness.addView(linkRow(Symbol.CPU,if (hasModel) "Local model ready" else "Add a local model",
+-            if (hasModel) File(settings.modelForGame(selected().packageName)).name else "Optional for Watch and Practice",Ink.violet) { showTab(3,true,modelCard) })
++            if (hasModel) File(settings.modelForGame(selected().packageName)).name else "Helps Autoplay on unfamiliar screens",Ink.violet) { showTab(3,true,modelCard) })
+     }
+
 @@ -1019,4 +1051,5 @@ class MainActivity : Activity() {
              memoryValues.forEach { it.text = "—" }
              memoryText.setText(R.string.memory_loading)
@@ -174,10 +192,10 @@ index ef83824..3228c04 100644
                      sequenceText.text = getString(R.string.lesson_signals,learned.first,learned.second)
 diff --git a/app/src/main/java/app/gamelearner/PlaylistActivity.kt b/app/src/main/java/app/gamelearner/PlaylistActivity.kt
 new file mode 100644
-index 0000000..0597544
+index 0000000..a006dfb
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/PlaylistActivity.kt
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,371 @@
 +package app.gamelearner
 +
 +import android.app.Activity
@@ -344,10 +362,11 @@ index 0000000..0597544
 +            }
 +        }
 +    }
++    private fun moves(n:Int)=resources.getQuantityString(R.plurals.playlist_moves,n,n)
 +    private fun choose() {
 +        pause()
 +        val labels=entries.map {
-+            date.format(Date(it.started))+"  ·  ${it.moves} moves\n"+it.goal.take(82)
++            date.format(Date(it.started))+"  ·  "+moves(it.moves)+"\n"+it.goal.take(82)
 +        }.toTypedArray()
 +        AlertDialog.Builder(this).setTitle("Choose a session").setSingleChoiceItems(labels,entries.indexOfFirst { it.id==active }) { dialog,n ->
 +            dialog.dismiss()
@@ -358,7 +377,7 @@ index 0000000..0597544
 +    }
 +    private fun build(run:RunCard,insight:GameInsight) {
 +        body.removeAllViews()
-+        body.addView(button(date.format(Date(run.started))+"   ·   ${run.moves} moves","choose-run") { choose() }.apply {
++        body.addView(button(date.format(Date(run.started))+"   ·   "+moves(run.moves),"choose-run") { choose() }.apply {
 +            gravity=Gravity.CENTER_VERTICAL
 +            setCompoundDrawablesRelativeWithIntrinsicBounds(Mark(Symbol.CLOCK,Ink.violet,dp(18)),null,
 +                Mark(Symbol.NEXT,Ink.soft,dp(17)),null)
@@ -405,7 +424,7 @@ index 0000000..0597544
 +                }
 +            })
 +        }
-+        line.addView(seek,share())
++        line.addView(seek,share().apply { height=dp(48) })
 +        line.addView(counter)
 +        panel.addView(line,full())
 +        val controls=row()
@@ -444,7 +463,9 @@ index 0000000..0597544
 +        body.addView(empty,full(12))
 +        val lesson=card()
 +        lesson.addView(label("What I learned",17f,Ink.violet,true).apply { icon(Symbol.STAR,Ink.violet) })
-+        lesson.addView(label("${insight.samples} assessed moves  ·  ${insight.runs} sessions for this goal",12f,Ink.soft),full(5))
++        val assessed=resources.getQuantityString(R.plurals.playlist_assessed,insight.samples,insight.samples)
++        val sessions=resources.getQuantityString(R.plurals.playlist_runs,insight.runs,insight.runs)
++        lesson.addView(label(getString(R.string.play_signal,assessed,sessions),12f,Ink.soft),full(5))
 +        lesson.addView(label(insight.summary,14f,Ink.paper,true).apply { tag="insight" },full(10))
 +        lesson.addView(label(insight.next,14f,Ink.soft),full(5))
 +        body.addView(lesson,full(12))
@@ -490,9 +511,8 @@ index 0000000..0597544
 +        verdict.text=label
 +        verdict.setTextColor(color)
 +        verdict.background=Ink.panel((color and 0xffffff) or 0x20000000,dp(10))
-+        counter.text="${index+1} / ${items.size}"
++        counter.text=getString(R.string.playlist_counter,index+1,items.size)
 +        seek.progress=index
-+        val time=if(item.elapsed>0) "  ·  checked after ${item.elapsed} ms" else ""
 +        val source=when(item.source) {
 +            "model" -> "Local model"
 +            "memory" -> "Remembered move"
@@ -502,7 +522,7 @@ index 0000000..0597544
 +            "menu" -> "Menu"
 +            else -> item.source.replaceFirstChar { it.uppercase() }
 +        }
-+        detail.text=source+time
++        detail.text=if(item.elapsed>0) getString(R.string.playlist_detail,source,item.elapsed) else source
 +        reason.text=item.reason.ifBlank { "No reason was recorded." }
 +        evidence.text=item.evidence
 +        evidence.setTextColor(color)
@@ -548,22 +568,68 @@ index 0000000..0597544
 +    }
 +}
 diff --git a/app/src/main/java/app/gamelearner/Settings.kt b/app/src/main/java/app/gamelearner/Settings.kt
-index d3ef3be..621e07c 100644
+index d3ef3be..b64becc 100644
 --- a/app/src/main/java/app/gamelearner/Settings.kt
 +++ b/app/src/main/java/app/gamelearner/Settings.kt
-@@ -56,4 +56,10 @@ class Settings(context: Context) {
+@@ -9,4 +9,5 @@ class Settings(context: Context) {
+     private val library = app.gamelearner.game.GameLibrary(context.applicationContext)
+     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
++    private fun saveFlag(name:String,value:Boolean) { prefs.edit().putBoolean(name,value).apply() }
+     var gamePackage: String
+         get() = prefs.getString("game", GameProfiles.all.first().packageName)!!
+@@ -34,8 +35,8 @@ class Settings(context: Context) {
+     var useGpu: Boolean
+         get() = prefs.getBoolean("gpu", true)
+-        set(value) { prefs.edit().putBoolean("gpu", value).apply() }
++        set(value) { saveFlag("gpu",value) }
+     var reviewActions: Boolean
+         get() = prefs.getBoolean("review_v2", false)
+-        set(value) { prefs.edit().putBoolean("review_v2", value).apply() }
++        set(value) { saveFlag("review_v2",value) }
+     var minutes: Int
+         get() = prefs.getInt("minutes_v2", 0)
+@@ -43,5 +44,5 @@ class Settings(context: Context) {
+     var autoLearning: Boolean
+         get() = prefs.getBoolean("auto_learning", true)
+-        set(value) { prefs.edit().putBoolean("auto_learning", value).apply() }
++        set(value) { saveFlag("auto_learning",value) }
+     var pace: Int
+         get() = prefs.getInt("pace_v6", 0).coerceIn(0,2)
+@@ -49,20 +50,26 @@ class Settings(context: Context) {
+     var protectBattery: Boolean
+         get() = prefs.getBoolean("battery_guard_v6", true)
+-        set(value) { prefs.edit().putBoolean("battery_guard_v6", value).apply() }
++        set(value) { saveFlag("battery_guard_v6",value) }
+     var compactControls: Boolean
+         get() = prefs.getBoolean("compact_controls_v6", true)
+-        set(value) { prefs.edit().putBoolean("compact_controls_v6", value).apply() }
++        set(value) { saveFlag("compact_controls_v6",value) }
+     var adaptiveAudits: Boolean
          get() = prefs.getBoolean("adaptive_audit_v8", true)
-         set(value) { prefs.edit().putBoolean("adaptive_audit_v8", value).apply() }
+-        set(value) { prefs.edit().putBoolean("adaptive_audit_v8", value).apply() }
++        set(value) { saveFlag("adaptive_audit_v8",value) }
 +    var sounds: Boolean
 +        get() = prefs.getBoolean("sound_cues_v27",true)
-+        set(value) { prefs.edit().putBoolean("sound_cues_v27",value).apply() }
++        set(value) { saveFlag("sound_cues_v27",value) }
 +    var rumble: Boolean
 +        get() = prefs.getBoolean("haptic_cues_v27",true)
-+        set(value) { prefs.edit().putBoolean("haptic_cues_v27",value).apply() }
++        set(value) { saveFlag("haptic_cues_v27",value) }
      var reduceMotion: Boolean
          get() = prefs.getBoolean("reduce_motion_v20", false)
+-        set(value) { prefs.edit().putBoolean("reduce_motion_v20",value).apply() }
++        set(value) { saveFlag("reduce_motion_v20",value) }
+     var exploreStrategies: Boolean
+         get() = prefs.getBoolean("explore_v20",true)
+-        set(value) { prefs.edit().putBoolean("explore_v20",value).apply() }
++        set(value) { saveFlag("explore_v20",value) }
+     var discoverControls: Boolean
+         get() = prefs.getBoolean("discover_controls_v21",true)
+-        set(value) { prefs.edit().putBoolean("discover_controls_v21",value).apply() }
++        set(value) { saveFlag("discover_controls_v21",value) }
+     internal fun moveLimit(pkg: String) = prefs.getInt("moves:"+pkg,0).coerceIn(0,100000)
+     internal fun winLimit(pkg: String) = prefs.getInt("wins:"+pkg,0).coerceIn(0,1000)
 diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
-index a2c292e..5d1d8b0 100644
+index a2c292e..753e16b 100644
 --- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
 +++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
 @@ -75,4 +75,6 @@ class PlayerService : AccessibilityService() {
@@ -594,7 +660,7 @@ index a2c292e..5d1d8b0 100644
 +            "saved" -> "Saved" to Ink.mint
 +            else -> "Unclear result" to Ink.soft
 +        }
-+        row.text="$label  ·  $move"
++        row.text=getString(app.gamelearner.R.string.play_signal,label,move)
 +        row.setTextColor(color)
 +        row.visibility=View.VISIBLE
 +        if (!visionSettings.reduceMotion && android.animation.ValueAnimator.areAnimatorsEnabled()) {
@@ -639,10 +705,10 @@ index a2c292e..5d1d8b0 100644
 
 diff --git a/app/src/main/java/app/gamelearner/agent/GameCoach.kt b/app/src/main/java/app/gamelearner/agent/GameCoach.kt
 new file mode 100644
-index 0000000..f4306d8
+index 0000000..1fc821a
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/agent/GameCoach.kt
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,168 @@
 +package app.gamelearner.agent
 +
 +import kotlin.math.abs
@@ -685,7 +751,7 @@ index 0000000..f4306d8
 +        "failure" -> if (after?.phase=="loss") "The game showed a loss." else "The move was assessed as a setback."
 +        "progress" -> when {
 +            after?.phase=="win" -> "The game showed a win."
-+            source=="yarn" -> "The board showed less of the selected yarn color."
++            source=="yarn" -> "The yarn solver saw a win or less of the selected color."
 +            source=="menu" -> "Play resumed after a menu."
 +            else -> "The next screen indicated progress."
 +        }
@@ -714,16 +780,24 @@ index 0000000..f4306d8
 +    private val moves=linkedMapOf<String,Counts>()
 +    private val pairs=linkedMapOf<Pair<String,String>,Counts>()
 +    private val runs=mutableSetOf<String>()
++    // A short-lived preference for variety. Unknown outcomes are not negative training data.
++    private val uncertain=mutableListOf<String>()
 +    private var last:String?=null
 +    private var session=""
 +    init {
 +        samples.forEach { observe(it.session,it.move,it.result) }
 +        last=null
++        uncertain.clear()
 +        session=""
 +    }
 +
 +    fun observe(run:String,move:String,result:String) {
-+        if (run!=session) { session=run; last=null }
++        if (run!=session) { session=run; last=null; uncertain.clear() }
++        if (run.isNotBlank() && move.isNotBlank() && result=="unknown") {
++            uncertain.remove(move)
++            uncertain.add(move)
++            if(uncertain.size>5) uncertain.removeAt(0)
++        } else if (result=="progress") uncertain.clear()
 +        if (run.isBlank() || move.isBlank() || result !in setOf("progress","no_change","failure")) {
 +            last=null
 +            return
@@ -752,8 +826,16 @@ index 0000000..f4306d8
 +            val bonus=if(explore && step>0 && step%5==0 && count==0) .8 else 0.0
 +            val tactical=if (a.stateSummary.startsWith("GRID|"))
 +                (a.stateSummary.substringAfterLast('|').toIntOrNull() ?: 0)*.55 else 0.0
-+            score(label)+target+bonus+tactical
++            val recent=if(explore) uncertain.indexOf(label)+1 else 0
++            score(label)+target+bonus+tactical-recent*.6
 +        }
++    }
++
++    fun alternativeReason(c:GameContext,a:GameAction):String? {
++        val prior=uncertain.lastOrNull() ?: return null
++        val candidate=MoveLabel.describe(c,a)
++        return if(candidate !in uncertain && !c.tutorial && c.phase=="unknown" && !a.stateSummary.startsWith("GRID|"))
++            "$prior had no clear result. Try $candidate while it’s visible." else null
 +    }
 +
 +    fun explain(c:GameContext,a:GameAction):String? {
@@ -773,13 +855,16 @@ index 0000000..f4306d8
 +        val weak=moves.entries.filter { it.value.bad>it.value.good }.minByOrNull { it.value.strength }
 +        val chain=pairs.entries.filter { it.value.runs.size>=2 && it.value.good>it.value.bad }.maxByOrNull { it.value.strength }
 +        val summary=when {
++            best!=null && best.value.tries==1 -> "${best.key} showed progress once. I need more runs to see if it repeats."
 +            best!=null -> "${best.key} showed progress on ${best.value.good} of ${best.value.tries} assessed attempts."
++            weak!=null && weak.value.tries==1 -> "${weak.key} stalled or failed on the only assessed attempt."
 +            weak!=null -> "${weak.key} stalled or failed on ${weak.value.bad} of ${weak.value.tries} assessed attempts."
 +            assessed>0 -> "Results are mixed. No move has a clear lead."
 +            else -> "No confirmed results for this goal yet."
 +        }
 +        val next=when {
 +            chain!=null -> "${chain.key.first} → ${chain.key.second} helped in ${chain.value.good} of ${chain.value.tries} attempts. I’ll look for both controls again."
++            weak!=null && best!=null && weak.value.bad==1 -> "${weak.key} stalled or failed once. I’ll compare other visible moves."
 +            weak!=null && best!=null -> "${weak.key} stalled or failed ${weak.value.bad} times. I’ll favor other visible moves."
 +            best!=null && best.value.runs.size>1 -> "I’ll favor this move when the same control is available."
 +            assessed>0 -> "I’ll compare other visible moves on the next run."
@@ -793,7 +878,7 @@ index 0000000..f4306d8
 +    }
 +}
 diff --git a/app/src/main/java/app/gamelearner/agent/LearningLab.kt b/app/src/main/java/app/gamelearner/agent/LearningLab.kt
-index 1740304..8cc6503 100644
+index 1740304..dcbf5f1 100644
 --- a/app/src/main/java/app/gamelearner/agent/LearningLab.kt
 +++ b/app/src/main/java/app/gamelearner/agent/LearningLab.kt
 @@ -8,5 +8,5 @@ import java.util.UUID
@@ -827,7 +912,7 @@ index 1740304..8cc6503 100644
 +             label:String="",aspect:Float=1f){
          if(session.isBlank())return
          val db=writableDatabase
-@@ -55,13 +64,63 @@ internal class LearningLab(context:Context):SQLiteOpenHelper(context.application
+@@ -55,18 +64,73 @@ internal class LearningLab(context:Context):SQLiteOpenHelper(context.application
              put("reason",action.reason.take(220));put("confidence",action.confidence.coerceIn(0.0,1.0))
              put("experience",experience)
 +            put("label",label.take(64))
@@ -844,28 +929,33 @@ index 1740304..8cc6503 100644
 +            put("evidence",evidence.take(180));put("outcome",outcome);put("elapsed",elapsed.coerceAtLeast(0))
          },"id=? AND outcome='pending'",arrayOf(id))
      }
++    private inline fun query(sql:String,args:Array<String>,read:(android.database.Cursor)->Unit) {
++        val cursor=readableDatabase.rawQuery(sql,args)
++        try { read(cursor) } finally { cursor.close() }
++    }
++
 +    // Retrieval is always scoped to the selected package. Learning additionally requires
 +    // the same goal and an opted-in run. Preserve unknowns to break action sequences.
 +    fun coach(game:String,goal:String):GameCoach {
 +        val samples=ArrayList<LessonSample>()
-+        readableDatabase.rawQuery("""
++        query("""
 +            SELECT a.session,a.label,a.outcome FROM attempts a JOIN sessions s
 +            ON s.id=a.session AND s.game=a.game AND s.goal=a.goal
 +            WHERE s.game=? AND s.goal=? AND s.learning=1 AND s.ended>0 AND s.status<>'interrupted'
 +            ORDER BY a.rowid DESC LIMIT 2400
-+        """.trimIndent(),arrayOf(game,goal)).use { c ->
++        """.trimIndent(),arrayOf(game,goal)) { c ->
 +            while (c.moveToNext()) samples.add(LessonSample(c.getString(0),c.getString(1),c.getString(2)))
 +        }
 +        return GameCoach(samples.asReversed())
 +    }
 +    fun runs(game:String):List<RunCard> {
 +        val runs=ArrayList<RunCard>()
-+        readableDatabase.rawQuery("""
++        query("""
 +            SELECT s.id,s.goal,s.started,COUNT(*),SUM(a.outcome='progress'),
 +              SUM(a.outcome IN ('failure','no_change')),s.learning,s.status
 +            FROM sessions s JOIN attempts a ON a.session=s.id AND a.game=s.game AND s.goal=a.goal
 +            WHERE s.game=? AND s.ended>0 GROUP BY s.id ORDER BY s.started DESC,s.rowid DESC
-+        """.trimIndent(),arrayOf(game)).use { c ->
++        """.trimIndent(),arrayOf(game)) { c ->
 +            while(c.moveToNext()) runs.add(RunCard(c.getString(0),c.getString(1),c.getLong(2),c.getInt(3),
 +                c.getInt(4),c.getInt(5),c.getInt(6)==1,c.getString(7)))
 +        }
@@ -873,11 +963,11 @@ index 1740304..8cc6503 100644
 +    }
 +    fun steps(game:String,id:String):List<PlayStep> {
 +        val list=ArrayList<PlayStep>()
-+        readableDatabase.rawQuery("""
++        query("""
 +            SELECT a.label,a.kind,a.gesture,a.aspect,a.source,a.reason,a.outcome,a.evidence,a.elapsed,a.time
 +            FROM attempts a JOIN sessions s ON s.id=a.session AND s.game=a.game AND s.goal=a.goal
 +            WHERE s.game=? AND s.id=? AND s.ended>0 ORDER BY a.rowid
-+        """.trimIndent(),arrayOf(game,id)).use { c ->
++        """.trimIndent(),arrayOf(game,id)) { c ->
 +            while(c.moveToNext()) {
 +                val gesture=c.getString(2).takeIf { it.isNotEmpty() }?.let {
 +                    runCatching { GameAction.fromMemory(it) }.getOrNull()?.takeIf { a -> a.validGesture() }
@@ -893,8 +983,42 @@ index 1740304..8cc6503 100644
 +
      /** One query per new session or explicit report, never per frame. */
      fun history(game: String, goal: String): SessionHistory {
+         val votes = mutableListOf<SessionVote>()
+         val args = arrayOf(game, goal, SessionHistory.WINDOW.toString())
+-        readableDatabase.rawQuery(HISTORY_SQL, args).use { cursor ->
++        query(HISTORY_SQL, args) { cursor ->
+             while (cursor.moveToNext()) {
+                 votes += SessionVote(cursor.getLong(0), cursor.getLong(1),
+@@ -91,5 +155,5 @@ internal class LearningLab(context:Context):SQLiteOpenHelper(context.application
+     fun evidence(game:String,goal:String,source:String):StrategyEvidence{
+         var good=0;var bad=0;var unknown=0
+-        readableDatabase.rawQuery("SELECT outcome FROM attempts WHERE game=? AND goal=? AND source=? AND session IN (SELECT id FROM sessions WHERE learning=1) AND outcome NOT IN ('pending','interrupted') ORDER BY time DESC,rowid DESC LIMIT 40",arrayOf(game,goal,source)).use{c->
++        query("SELECT outcome FROM attempts WHERE game=? AND goal=? AND source=? AND session IN (SELECT id FROM sessions WHERE learning=1) AND outcome NOT IN ('pending','interrupted') ORDER BY time DESC,rowid DESC LIMIT 40",arrayOf(game,goal,source)) {c->
+             while(c.moveToNext())when(c.getString(0)){
+                 "progress"->good++
+@@ -113,7 +177,6 @@ internal class LearningLab(context:Context):SQLiteOpenHelper(context.application
+         var sessions=0;var moves=0;var good=0;var bad=0;var unknown=0
+         val sources=mutableListOf<String>();val recent=mutableListOf<String>();val runs=mutableListOf<String>()
+-        val db=readableDatabase
+-        db.rawQuery("SELECT COUNT(*) FROM sessions WHERE game=?",arrayOf(game)).use{if(it.moveToFirst())sessions=it.getInt(0)}
+-        db.rawQuery("SELECT source,COUNT(*),SUM(CASE WHEN outcome='progress' THEN 1 ELSE 0 END),SUM(CASE WHEN outcome IN ('failure','no_change') THEN 1 ELSE 0 END) FROM attempts WHERE game=? GROUP BY source ORDER BY COUNT(*) DESC",arrayOf(game)).use{c->
++        query("SELECT COUNT(*) FROM sessions WHERE game=?",arrayOf(game)) {if(it.moveToFirst())sessions=it.getInt(0)}
++        query("SELECT source,COUNT(*),SUM(CASE WHEN outcome='progress' THEN 1 ELSE 0 END),SUM(CASE WHEN outcome IN ('failure','no_change') THEN 1 ELSE 0 END) FROM attempts WHERE game=? GROUP BY source ORDER BY COUNT(*) DESC",arrayOf(game)) {c->
+             while(c.moveToNext()){
+                 val n=c.getInt(1);val g=c.getInt(2);val b=c.getInt(3)
+@@ -123,8 +186,8 @@ internal class LearningLab(context:Context):SQLiteOpenHelper(context.application
+         }
+         val fmt=java.text.SimpleDateFormat("MMM d, HH:mm",java.util.Locale.getDefault())
+-        db.rawQuery("SELECT time,source,kind,reason,outcome,elapsed FROM attempts WHERE game=? ORDER BY time DESC,rowid DESC LIMIT 30",arrayOf(game)).use{c->
++        query("SELECT time,source,kind,reason,outcome,elapsed FROM attempts WHERE game=? ORDER BY time DESC,rowid DESC LIMIT 30",arrayOf(game)) {c->
+             while(c.moveToNext())recent+="${fmt.format(java.util.Date(c.getLong(0)))} · ${c.getString(1)} / ${c.getString(2)}\n${c.getString(3)}\n${c.getString(4)} · ${c.getLong(5)/1000.0}s"
+         }
+-        db.rawQuery("SELECT started,ended,status,learning FROM sessions WHERE game=? ORDER BY started DESC LIMIT 12",arrayOf(game)).use{c->
++        query("SELECT started,ended,status,learning FROM sessions WHERE game=? ORDER BY started DESC LIMIT 12",arrayOf(game)) {c->
+             while(c.moveToNext()){
+                 val end=c.getLong(1);val mins=(if(end==0L)System.currentTimeMillis()-c.getLong(0) else end-c.getLong(0)).coerceAtLeast(0)/60000
 diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
-index b28438c..977f596 100644
+index b28438c..6762fdb 100644
 --- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
 +++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
 @@ -31,4 +31,5 @@ class PlayController(private val service: PlayerService) {
@@ -931,7 +1055,7 @@ index b28438c..977f596 100644
 +        val sessionId = labSession
          val retryScan = idleStreak > 0 || recoveryCount > 0
          val yarnGame = game.packageName == "com.combo.yarnflow" && requestedGoal == game.defaultGoal
-@@ -275,4 +282,7 @@ class PlayController(private val service: PlayerService) {
+@@ -275,11 +282,18 @@ class PlayController(private val service: PlayerService) {
              try {
                  if (!isCurrent(token)) return@execute
 +                val context = if (game.id == "practice") ContextPolicy.inspect(emptyList())
@@ -939,12 +1063,14 @@ index b28438c..977f596 100644
 +                if (!isCurrent(token)) return@execute
                  var resolved=false
                  var resolvedFailure=false
-@@ -281,5 +291,9 @@ class PlayController(private val service: PlayerService) {
+-                fun resolve(outcome:String){
++                fun resolve(outcome:String,observed:String?=null){
+                     if(previous!=null && !resolved && isCurrent(token)){
                          memory.markOutcome(previous.id,outcome,learningEnabled && game.id!="practice")
                          SessionMonitor.outcome(outcome)
 -                        runCatching{lab.outcome(previous.attempt,outcome,age)}
 +                        val label=MoveLabel.describe(previous.before,previous.action)
-+                        val proof=VisionPolicy.evidence(previous.before,context,previous.action,outcome,previous.source)
++                        val proof=observed ?: VisionPolicy.evidence(previous.before,context,previous.action,outcome,previous.source)
 +                        runCatching{lab.outcome(previous.attempt,outcome,age,proof)}
 +                        if (learningEnabled) coach.observe(sessionId,label,outcome)
 +                        main.post { if(isCurrent(token)) service.signal(outcome,label) }
@@ -958,7 +1084,7 @@ index b28438c..977f596 100644
 -                if (!isCurrent(token)) return@execute
                  val words = context.words
                  val menuPhase = context.phase
-@@ -354,7 +365,15 @@ class PlayController(private val service: PlayerService) {
+@@ -354,8 +365,22 @@ class PlayController(private val service: PlayerService) {
                      (discoveryEnabled && (!dynamic || stalled>=2 || context.tutorial || a.stateSummary.startsWith("CTX|")) && trials.avoided(key,context,a) && !retryable(a))
                  val contextMoves=if(discoveryEnabled)ContextPolicy.candidates(context) else emptyList()
 -                val options=if (discoveryEnabled && !trials.exhausted(key,context))
@@ -970,14 +1096,21 @@ index b28438c..977f596 100644
 +                        TileBoard.applicable(context,game.title+" "+game.guidance+" "+requestedGoal)
 +                    if (grid) TileBoard.read(frame.bitmap,context) else visible
 +                } else emptyList()
-+                val options=coach.rank(context,freshChoices,requestedGoal,settings.exploreStrategies,stepNumber)
+                 val modelReady=settings.hasGameModel(game.packageName)
++                // With no model there is no later audit for this frame. Rotate between
++                // visible alternatives on inconclusive results before picking the next one.
++                if (!modelReady && !yarnGame && previous!=null && !resolved && freshChoices.isNotEmpty())
++                    resolve("unknown")
++                val explore=settings.exploreStrategies
++                val options=coach.rank(context,freshChoices,requestedGoal,explore,stepNumber)
 +                val fallback=PlayRecovery.select(options,::rejectedMove,::retryable)?.let { candidate ->
-+                    val why=coach.explain(context,candidate)
++                    val why=coach.explain(context,candidate) ?:
++                        if (explore) coach.alternativeReason(context,candidate) else null
 +                    if (why==null || candidate.stateSummary.startsWith("GRID|")) candidate else candidate.copy(reason=why)
 +                }
-                 val modelReady=settings.hasGameModel(game.packageName)
                  val safeContext = if (contextMoves.isEmpty() || trials.exhausted(key, context)) null
-@@ -365,5 +384,7 @@ class PlayController(private val service: PlayerService) {
+                     else prior.prefer(contextMoves.filterNot(::rejectedMove).filterNot(::retryable))
+@@ -365,5 +390,7 @@ class PlayController(private val service: PlayerService) {
                  val menuMove = if (tutorial) null else VisionMenu.pick(words, menuPhase)?.takeUnless(::rejectedMove)
                  val eligible = if (yarnGame || tutorial || menuPhase != "unknown") emptyList()
 -                    else memories.filterNot { it.source == ButtonSignals.SOURCE || rejectedMove(it.action) }
@@ -986,7 +1119,19 @@ index b28438c..977f596 100644
 +                        it.action.stateSummary.startsWith("GRID|") && !TileBoard.supports(options,it.action) }
                  val linked = if (previous != null && eligible.isNotEmpty() && age < 15000 && changed && !resolvedFailure)
                      prior.linked(eligible,key,memory.nextMoves(game.packageName,memoryGoal(game,requestedGoal),previous.id))
-@@ -493,5 +514,6 @@ class PlayController(private val service: PlayerService) {
+@@ -435,5 +462,10 @@ class PlayController(private val service: PlayerService) {
+                         // Only credit the observed transition. A later defeat cannot establish
+                         // that the preceding four spools which removed yarn were all mistakes.
+-                        if (outcome!=null) resolve(outcome)
++                        if (outcome!=null) resolve(outcome,when {
++                            observed.phase=="win" -> "The game showed a win."
++                            observed.phase=="loss" -> "The game showed a loss."
++                            outcome=="progress" -> "The board showed less of the selected yarn color."
++                            else -> null
++                        })
+                     } else if (previous != null && previous.action.stateSummary.startsWith("MENU5|")) {
+                         if(changed && observed.phase=="play")resolve("progress")
+@@ -493,5 +525,6 @@ class PlayController(private val service: PlayerService) {
                      if(previous!=null)resolve(if(menuPhase=="win")"progress" else if(menuPhase=="loss")"failure" else "unknown")
                  } else if (fallback!=null && known==null && clue==null && repeated==null &&
 -                    (!modelReady || stalled>=2 || retryScan)) {
@@ -994,14 +1139,36 @@ index b28438c..977f596 100644
 +                        coach.explain(context,fallback)!=null)) {
                      action=fallback
                      source="discovery"
-@@ -535,5 +557,5 @@ class PlayController(private val service: PlayerService) {
+@@ -535,5 +568,5 @@ class PlayController(private val service: PlayerService) {
                          (if(discovering) ContextPolicy.discoveryHint(stalled)+" " else "")
                      val prompt = AgentPrompt.build(game, requestedGoal, memories, previousDescription,
 -                        (learnedControls+hint+guidance+motion).take(450),context.promptText(),rememberedClues,trials.summary(key,context),discovering)
 +                        (hint+coach.hint()+" "+learnedControls+guidance+motion).take(600),context.promptText(),rememberedClues,trials.summary(key,context),discovering)
                      val jpeg = frame.jpeg(VisionPolicy.modelEdge(settings.pace, dynamic,
                          tutorial || stalled >= 2 || words.none { !it.fragment && !it.visualHint }))
-@@ -709,4 +731,10 @@ class PlayController(private val service: PlayerService) {
+@@ -550,5 +583,9 @@ class PlayController(private val service: PlayerService) {
+                     if (previous != null && (changed || dynamic)) {
+                         val outcome = StrategyPolicy.assessedOutcome(action.previousOutcome, changed, dynamic, previous.source, age)
+-                        resolve(outcome)
++                        resolve(outcome,when(outcome) {
++                            "progress" -> "The local model assessed the screen change as progress."
++                            "failure" -> "The local model assessed the new screen as a setback."
++                            else -> null
++                        })
+                     }
+                     if(discovering){
+@@ -662,5 +699,9 @@ class PlayController(private val service: PlayerService) {
+                 if (idleStreak>=2 && frame.windowCapture && transition==null) service.retryDisplay(game.packageName,frame.windowId)
+                 if(idleStreak>=3)lastDescription="No useful action for several observations. Recheck actual game controls; choose a different safe visible action."
+-                service.setStatus("Scan $idleStreak · ${action.reason}")
++                val advice = if (idleStreak>=4 && transition==null && idleStreak%3==1) {
++                    if (idleStreak==4) "No move yet. Use Tools → Check vision to inspect the captured board."
++                    else "Still scanning. Watch me can show unlabeled controls, or try a local model."
++                } else action.reason
++                service.setStatus("Scan $idleStreak · $advice")
+                 val delay=EvolutionPolicy.idleDelay(idleStreak,action.durationMs.coerceAtLeast(850)).coerceAtMost(5000L)
+                 main.postDelayed({ if (isCurrent(token)) observe(token) },delay)
+@@ -709,4 +750,10 @@ class PlayController(private val service: PlayerService) {
                              current.rotation == frame.rotation &&
                              current.bounds == frame.bounds && current.bands == frame.bands && current.bands.permits(action) &&
 +                            (!action.stateSummary.startsWith("GRID|") ||
@@ -1012,14 +1179,14 @@ index b28438c..977f596 100644
 +                                    move.points==action.points && action.kind=="swipe" }) &&
                              (source != "yarn" || YarnVision.stillVisible(current,fresh,action)) &&
                              (source != ButtonSignals.SOURCE || ButtonSignals.supports(fresh,action)) &&
-@@ -752,4 +780,6 @@ class PlayController(private val service: PlayerService) {
+@@ -752,4 +799,6 @@ class PlayController(private val service: PlayerService) {
                  (source == "yarn" && action.reason.contains("learned +") && !action.reason.contains("learned +0/-0"))
              if(recalled)recalledSteps++
 +            if (recalled || action.reason.startsWith("Retry once"))
 +                service.signal(if(recalled) "recalled" else "retry",MoveLabel.describe(lastContext,action))
              SessionMonitor.move(recalled)
              recoveryCount = 0
-@@ -764,5 +794,6 @@ class PlayController(private val service: PlayerService) {
+@@ -764,5 +813,6 @@ class PlayController(private val service: PlayerService) {
                          if (source == ButtonSignals.SOURCE || source == RepeatedControls.SOURCE) WatchPolicy.SOURCE else source, key)
                      val attempt=if(activeLabSession.isNotBlank())LearningLab.newId() else ""
 -                    if(attempt.isNotBlank())runCatching{lab.move(attempt,activeLabSession,game.packageName,activeLabGoal,source,action,id)}
@@ -1094,12 +1261,48 @@ index 8c1bb49..46784cb 100644
 +        "flip","cast","parry","strike","hit","swing","hop","drift","shield","climb","turn","thrust","grab","drop","sneak")
 
      private fun controls(c: GameContext): List<Pair<String,ScreenWord>> {
+diff --git a/app/src/main/java/app/gamelearner/agent/ScreenFeatures.kt b/app/src/main/java/app/gamelearner/agent/ScreenFeatures.kt
+index b171122..9c09427 100644
+--- a/app/src/main/java/app/gamelearner/agent/ScreenFeatures.kt
++++ b/app/src/main/java/app/gamelearner/agent/ScreenFeatures.kt
+@@ -22,11 +22,5 @@ object ScreenFeatures {
+         val result = FloatArray(SIZE)
+         result[0] = bitmap.width.toFloat() / (bitmap.width.toFloat() + bitmap.height.toFloat())
+-        val sampled = Bitmap.createScaledBitmap(bitmap, SAMPLE, SAMPLE, true)
+-        val pixels = IntArray(SAMPLE * SAMPLE)
+-        try {
+-            sampled.getPixels(pixels, 0, SAMPLE, 0, 0, SAMPLE, SAMPLE)
+-        } finally {
+-            if (sampled !== bitmap) sampled.recycle()
+-        }
++        val pixels = sample(bitmap, SAMPLE, SAMPLE, true)
+
+         val cellCount = (SAMPLE / GRID) * (SAMPLE / GRID)
+@@ -62,10 +56,13 @@ object ScreenFeatures {
+     }
+
+-    fun visualKey(bitmap: Bitmap): String {
+-        val scaled = Bitmap.createScaledBitmap(bitmap, VisualKey.SIDE, VisualKey.SIDE, true)
+-        val pixels = IntArray(VisualKey.SIDE * VisualKey.SIDE)
+-        try { scaled.getPixels(pixels, 0, VisualKey.SIDE, 0, 0, VisualKey.SIDE, VisualKey.SIDE) }
++    fun visualKey(bitmap: Bitmap) = VisualKey.encode(sample(bitmap, VisualKey.SIDE, VisualKey.SIDE, true))
++
++    /** Interpolate layout descriptors but preserve sharp cell boundaries for the tile scanner. */
++    internal fun sample(bitmap: Bitmap, width: Int, height: Int, filter: Boolean): IntArray {
++        val pixels = IntArray(width * height)
++        val scaled = Bitmap.createScaledBitmap(bitmap, width, height, filter)
++        try { scaled.getPixels(pixels, 0, width, 0, 0, width, height) }
+         finally { if (scaled !== bitmap) scaled.recycle() }
+-        return VisualKey.encode(pixels)
++        return pixels
+     }
+
 diff --git a/app/src/main/java/app/gamelearner/agent/TileBoard.kt b/app/src/main/java/app/gamelearner/agent/TileBoard.kt
 new file mode 100644
-index 0000000..ae74076
+index 0000000..212b30e
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/agent/TileBoard.kt
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,124 @@
 +package app.gamelearner.agent
 +
 +import android.graphics.Bitmap
@@ -1110,22 +1313,21 @@ index 0000000..ae74076
 + * separated rows of square colored tiles, and a swap that creates a new line. */
 +internal object TileBoard {
 +    private val match=Regex("""\bmatch ?(?:3|three)\b""")
++    private fun supported(c:GameContext) = c.phase=="unknown" && !c.loading && !WatchPolicy.restricted(c) &&
++        (!c.tutorial || c.cues.isNotEmpty() && c.cues.all { match.find(it)?.range?.first==0 })
 +    fun applicable(context:GameContext, game:String):Boolean =
-+        context.phase=="unknown" && !context.tutorial && !context.loading && !WatchPolicy.restricted(context) &&
++        supported(context) &&
 +            (match.containsMatchIn(FreeMenuPolicy.normalize(game)) || context.words.any {
 +                !it.fragment && !it.visualHint && match.containsMatchIn(FreeMenuPolicy.normalize(it.text))
 +            })
 +
 +    fun read(bitmap:Bitmap,c:GameContext):List<GameAction> {
-+        if (c.loading || c.phase!="unknown" || c.tutorial || WatchPolicy.restricted(c)) return emptyList()
++        if (!supported(c)) return emptyList()
 +        val ratio=minOf(1f,320f/maxOf(bitmap.width,bitmap.height))
 +        val w=(bitmap.width*ratio).roundToInt()
 +        val h=(bitmap.height*ratio).roundToInt()
 +        if (minOf(w,h)<64) return emptyList()
-+        val small=Bitmap.createScaledBitmap(bitmap,w,h,false)
-+        val pixels=IntArray(w*h)
-+        try { small.getPixels(pixels,0,w,0,0,w,h) }
-+        finally { if (small!==bitmap) small.recycle() }
++        val pixels=ScreenFeatures.sample(bitmap,w,h,false)
 +        return detect(pixels,w,h).filter { !DecisionGuard.riskyTarget(c.words,it) }
 +    }
 +
@@ -1363,10 +1565,10 @@ index 0000000..72f810c
 +}
 diff --git a/app/src/main/java/app/gamelearner/ui/ReplayStage.kt b/app/src/main/java/app/gamelearner/ui/ReplayStage.kt
 new file mode 100644
-index 0000000..4f9a05c
+index 0000000..9ae4d0a
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/ui/ReplayStage.kt
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,151 @@
 +package app.gamelearner.ui
 +
 +import android.animation.ValueAnimator
@@ -1394,12 +1596,26 @@ index 0000000..4f9a05c
 +    private var animator:ValueAnimator?=null
 +    private var tint=Ink.mint
 +    private val line=Path()
++    private val board=RectF()
++    private var wash:LinearGradient?=null
++    private var contact=""
++    private var timing=""
++    private var strokes=emptyList<app.gamelearner.agent.FingerStroke>()
++
++    override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int) {
++        super.onSizeChanged(w,h,oldw,oldh)
++        wash=if(w==0 || h==0) null else LinearGradient(0f,0f,w.toFloat(),h.toFloat(),
++            intArrayOf(0xff192b3e.toInt(),0xff101525.toInt(),0xff282245.toInt()),null,Shader.TileMode.CLAMP)
++    }
 +
 +    fun show(item:PlayStep,color:Int,animate:Boolean,millis:Long) {
 +        stop()
 +        step=item
 +        tint=color
 +        val action=item.gesture
++        strokes=action?.fingers().orEmpty()
++        contact=if (action?.second!=null) "DUAL" else action?.kind?.uppercase().orEmpty()
++        timing=if (action!=null) "${action.totalMs} ms" else ""
 +        contentDescription=if (action==null) "No touch path saved" else
 +            item.move+", "+action.fingers().joinToString(" and ") { f ->
 +                val p=f.points.first()
@@ -1434,8 +1650,7 @@ index 0000000..4f9a05c
 +        val cx=width/2f
 +        val cy=height/2f
 +        paint.style=Paint.Style.FILL
-+        paint.shader=LinearGradient(0f,0f,width.toFloat(),height.toFloat(),
-+            intArrayOf(0xff192b3e.toInt(),0xff101525.toInt(),0xff282245.toInt()),null,Shader.TileMode.CLAMP)
++        paint.shader=wash
 +        c.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),17*d,17*d,paint)
 +        paint.shader=null
 +        paint.color=0x294ba9bb
@@ -1451,7 +1666,7 @@ index 0000000..4f9a05c
 +        val aspect=item.aspect.coerceIn(.2f,5f)
 +        val w=min(width-38*d,(height-28*d)*aspect)
 +        val h=w/aspect
-+        val board=RectF(cx-w/2,cy-h/2,cx+w/2,cy+h/2)
++        board.set(cx-w/2,cy-h/2,cx+w/2,cy+h/2)
 +        paint.color=0xff0e1523.toInt()
 +        c.drawRoundRect(board,10*d,10*d,paint)
 +        paint.style=Paint.Style.STROKE
@@ -1471,10 +1686,10 @@ index 0000000..4f9a05c
 +            paint.style=Paint.Style.FILL
 +            paint.color=Ink.soft
 +            paint.textSize=11*d
-+            c.drawText(if (a.second!=null) "DUAL" else a.kind.uppercase(),board.left/2,cy+4*d,paint)
-+            c.drawText("${a.totalMs} ms",width-board.left/2,cy+4*d,paint)
++            c.drawText(contact,board.left/2,cy+4*d,paint)
++            c.drawText(timing,width-board.left/2,cy+4*d,paint)
 +        }
-+        for((index,f) in a.fingers().withIndex()) {
++        for((index,f) in strokes.withIndex()) {
 +            val time=(fraction*a.totalMs-f.delayMs)/f.durationMs
 +            if(time<0f) continue
 +            val t=time.coerceIn(0f,1f)
@@ -1505,11 +1720,35 @@ index 0000000..4f9a05c
 +        }
 +    }
 +}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 0e029ea..4fd4625 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -2,4 +2,19 @@
+     <string name="app_name">GameLearner</string>
+     <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Watch me observes game clicks and visual changes on buttons while you play. Guided mode receives and forwards the moves you draw. Saved examples and screenshot processing stay on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
++    <string name="play_signal">%1$s  ·  %2$s</string>
++    <string name="playlist_counter">%1$d / %2$d</string>
++    <string name="playlist_detail">%1$s  ·  checked after %2$d ms</string>
++    <plurals name="playlist_moves">
++        <item quantity="one">%1$d move</item>
++        <item quantity="other">%1$d moves</item>
++    </plurals>
++    <plurals name="playlist_assessed">
++        <item quantity="one">%1$d assessed move</item>
++        <item quantity="other">%1$d assessed moves</item>
++    </plurals>
++    <plurals name="playlist_runs">
++        <item quantity="one">%1$d session for this goal</item>
++        <item quantity="other">%1$d sessions for this goal</item>
++    </plurals>
+     <string name="lesson_signals">Linked steps %1$d  ·  Visual clues to review %2$d</string>
+     <string name="map_example">%1$d / %2$d  ·  %3$s  ·  %4$s  ·  %5$d ms\n%6$s</string>
 diff --git a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
-index 9237df9..7c075f7 100644
+index 9237df9..3748e69 100644
 --- a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
 +++ b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
-@@ -52,4 +52,97 @@ class ConsoleUiTest {
+@@ -52,4 +52,120 @@ class ConsoleUiTest {
      }
 
 +    @Test fun playlistMigrationPreservesOldAttemptsWithoutInventingTouches() {
@@ -1556,6 +1795,29 @@ index 9237df9..7c075f7 100644
 +            assertTrue(lab.runs(target).isEmpty())
 +            assertEquals(1,lab.runs("other").size)
 +        }
++    }
++
++    @Test fun selectedGameOpensAnEmptyPlaylistWithoutLeakingOtherGames() {
++        val settings=Settings(app)
++        settings.gamePackage=target
++        LearningLab(app).use { lab ->
++            lab.begin("elsewhere","another.game",goal,"Other",true)
++            lab.move("x","elsewhere","another.game",goal,"memory",tap,1,"Tap Jump",.6f)
++            lab.end("elsewhere","stop")
++        }
++        val controller=Robolectric.buildActivity(PlaylistActivity::class.java).setup()
++        try {
++            val root=controller.get().findViewById<ViewGroup>(android.R.id.content)
++            fun notice()=root.findViewWithTag<android.widget.TextView>("notice")?.text?.toString()
++            val until=System.nanoTime()+5_000_000_000L
++            while(notice()=="Opening playlists…" && System.nanoTime()<until) {
++                Thread.sleep(20)
++                shadowOf(Looper.getMainLooper()).idle()
++            }
++            assertEquals("Your first playlist",notice())
++            assertNull(root.findViewWithTag<View>("step-name"))
++            assertEquals(game.title,root.findViewWithTag<android.widget.TextView>("playlist-game").text.toString())
++        } finally { controller.pause().stop().destroy() }
 +    }
 +
 +    @Test fun animatedPlaylistRendersAndFiltersWithoutRunningAGame() {
@@ -1609,10 +1871,10 @@ index 9237df9..7c075f7 100644
          val controller = Robolectric.buildActivity(PracticeActivity::class.java).setup()
 diff --git a/app/src/test/java/app/gamelearner/agent/GeneralPlayTest.kt b/app/src/test/java/app/gamelearner/agent/GeneralPlayTest.kt
 new file mode 100644
-index 0000000..bf020fe
+index 0000000..ef93ae4
 --- /dev/null
 +++ b/app/src/test/java/app/gamelearner/agent/GeneralPlayTest.kt
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,135 @@
 +package app.gamelearner.agent
 +
 +import org.junit.Assert.*
@@ -1655,6 +1917,22 @@ index 0000000..bf020fe
 +        coach.observe("three","Tap Duck","progress")
 +        assertTrue(coach.insight().next.contains("Tap Jump → Tap Duck"))
 +        assertEquals(10,coach.insight().samples)
++    }
++
++    @Test fun uncertainResultsRotateFreshChoicesWithoutChangingTheNextRun() {
++        val coach=GameCoach()
++        val first=options.first()
++        val second=options.last()
++        coach.observe("one",MoveLabel.describe(game,first),"unknown")
++        assertEquals(second,coach.rank(game,options,"play",true,1).first())
++        assertNotNull(coach.alternativeReason(game,second))
++        assertEquals(first,coach.rank(game,options,"play",false,1).first())
++        assertEquals(0,coach.insight().samples)
++        coach.observe("one",MoveLabel.describe(game,second),"unknown")
++        assertEquals(first,coach.rank(game,options,"play",true,2).first())
++        coach.observe("two","","unknown")
++        assertEquals(options,coach.rank(game,options,"play",true,1))
++        assertNull(coach.alternativeReason(game,second))
 +    }
 +
 +    @Test fun uncertainOrInterruptedMovesNeverCountAsFailures() {
@@ -1720,6 +1998,8 @@ index 0000000..bf020fe
 +    @Test fun gridRequiresAGameCueAndExactRevalidationOfTheSwap() {
 +        assertFalse(TileBoard.applicable(game,"Explore this game"))
 +        assertTrue(TileBoard.applicable(game,"A match-3 puzzle"))
++        assertTrue(TileBoard.applicable(screen(text("Match 3 gems")),"Puzzle"))
++        assertFalse(TileBoard.applicable(screen(text("Swipe left to dodge")),"Match 3"))
 +        assertFalse(TileBoard.applicable(game.copy(loading=true),"Match 3"))
 +        assertFalse(TileBoard.applicable(game.copy(phase="blocked"),"Match 3"))
 +        val options=TileBoard.detect(board(),120,160)
