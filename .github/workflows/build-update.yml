@@ -136,12 +136,21 @@ jobs:
           patch --batch --fuzz=0 -p1 -d GameLearner < patches/v25/dashboard.patch
           grep -Fq 'versionCode = 25' GameLearner/app/build.gradle.kts
           test -f GameLearner/app/src/main/java/app/gamelearner/ui/ConsoleArt.kt
+      - name: Apply 2.6 Watch and Vision
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '0726c29546e5bd79e892e13bfc4c67f978606e2debaadccfb9ccd7bcc8caae9c  patches/v26/watch-vision.patch' | sha256sum --check
+          patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v26/watch-vision.patch
+          patch --batch --fuzz=0 -p1 -d GameLearner < patches/v26/watch-vision.patch
+          grep -Fq 'versionCode = 26' GameLearner/app/build.gradle.kts
+          test -f GameLearner/app/src/main/java/app/gamelearner/agent/WatchBuffer.kt
       - name: Package editable source
-        run: zip -qr GameLearner-2.5-alpha-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
+        run: zip -qr GameLearner-2.6-alpha-source.zip GameLearner -x '*/.gradle/*' '*/build/*' '*.jks' '*.keystore'
       - uses: actions/upload-artifact@v4
         with:
-          name: GameLearner-2.5-alpha-source
-          path: GameLearner-2.5-alpha-source.zip
+          name: GameLearner-2.6-alpha-source
+          path: GameLearner-2.6-alpha-source.zip
           if-no-files-found: error
       - name: Test and lint branch without the update key
         if: github.ref != 'refs/heads/main'
@@ -149,7 +158,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest lintDebug assembleDebug
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -F "name='app.gamelearner' versionCode='25' versionName='2.5.0-alpha'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -F "name='app.gamelearner' versionCode='26' versionName='2.6.0-alpha'"
       - name: Build and validate with original signing certificate
         if: github.ref == 'refs/heads/main'
         env:
@@ -166,21 +175,21 @@ jobs:
           ./gradlew "-PpreviewKeystore=$key" testDebugUnitTest lintDebug assembleDebug
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | tee "$RUNNER_TEMP/apk-info.txt"
-          grep -Fq "name='app.gamelearner' versionCode='25' versionName='2.5.0-alpha'" "$RUNNER_TEMP/apk-info.txt"
+          grep -Fq "name='app.gamelearner' versionCode='26' versionName='2.6.0-alpha'" "$RUNNER_TEMP/apk-info.txt"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
           grep -qi '16999723eee8867e044d0be248be8a1a60d538003d60f0c73d93836af0e51c17' "$RUNNER_TEMP/cert.txt"
           mkdir -p dist
-          cp "$apk" dist/GameLearner-2.5-alpha.apk
+          cp "$apk" dist/GameLearner-2.6-alpha.apk
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:
-          name: GameLearner-2.5-alpha
-          path: GameLearner/dist/GameLearner-2.5-alpha.apk
+          name: GameLearner-2.6-alpha
+          path: GameLearner/dist/GameLearner-2.6-alpha.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GameLearner-2.5-alpha-test-reports
+          name: GameLearner-2.6-alpha-test-reports
           path: |
             GameLearner/app/build/test-results/
             GameLearner/app/build/reports/

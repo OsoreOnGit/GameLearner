@@ -1,0 +1,2050 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 2b828e9..7828331 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -12,6 +12,6 @@ android {
+         minSdk = 31
+         targetSdk = 35
+-        versionCode = 25
+-        versionName = "2.5.0-alpha"
++        versionCode = 26
++        versionName = "2.6.0-alpha"
+         ndk { abiFilters += listOf("arm64-v8a") }
+     }
+diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
+index 1882d25..6ac9d29 100644
+--- a/app/src/main/java/app/gamelearner/MainActivity.kt
++++ b/app/src/main/java/app/gamelearner/MainActivity.kt
+@@ -72,4 +72,5 @@ class MainActivity : Activity() {
+     private lateinit var mapCard: LinearLayout
+     private lateinit var map: ControlMap
++    private lateinit var sequenceText: TextView
+     private lateinit var mapSummary: TextView
+     private lateinit var mapDetail: TextView
+@@ -352,5 +353,5 @@ class MainActivity : Activity() {
+         }
+         top.addView(pageTitle, weight())
+-        top.addView(badge("2.5 ALPHA", Ink.violet))
++        top.addView(badge("2.6 ALPHA", Ink.violet))
+         content.addView(top)
+
+@@ -398,5 +399,5 @@ class MainActivity : Activity() {
+         pageView(0,linkRow(Symbol.INFO,"How Watch works","Capture several moves in one lesson",Ink.violet) {
+             AlertDialog.Builder(this).setTitle("Learn while you play")
+-                .setMessage("Choose Watch me and play normally. Watch can see button presses that the game exposes to Android.\n\nIf the count stays at zero, tap Guided. Wait for Ready before each one-finger tap, hold or swipe. Guided repeats the move after you lift.\n\nUndo removes the last example. Save keeps the batch for this goal. Discard forgets it. Open Learning to inspect the controls.\n\nKeep private information off screen. Only watch gameplay. GameLearner keeps examples on this device without saving screenshots or video.")
++                .setMessage("Choose Watch me and play normally. Watch records supported game buttons and learns which move follows another. Repeated changes on drawn buttons can suggest a tap. Play will ask before trying a visual clue.\n\nFor missed controls, tap Guided. Wait for Ready, then tap, hold or drag with up to two fingers for up to four seconds. Guided sends the move after you lift.\n\nUndo removes the last example. Save keeps the batch for this goal. Discard forgets it. Open Learning to inspect the controls.\n\nKeep private information off screen. Only watch gameplay. GameLearner keeps examples on this device without saving screenshots or video.")
+                 .setPositiveButton("Got it",null).show()
+         },8)
+@@ -452,4 +453,6 @@ class MainActivity : Activity() {
+         mapSummary = note("")
+         mapCard.addView(mapSummary)
++        sequenceText = note("").apply { setTextColor(accent) }
++        mapCard.addView(sequenceText)
+         map = ControlMap(this).apply { tag = "control-map" }
+         mapCard.addView(map,LinearLayout.LayoutParams(-1,dp(240)))
+@@ -522,5 +525,5 @@ class MainActivity : Activity() {
+             AlertDialog.Builder(this).setTitle("Screen and touch access").setMessage(
+                 "GameLearner uses Android Accessibility to view the selected game and perform taps and swipes. " +
+-                    "Watch can observe game clicks. Guided mode forwards your gestures after you lift. Gameplay images are processed on this phone and are not uploaded. " +
++                    "Watch observes game clicks and looks for visual signs of a press. Guided mode forwards one or two fingers after you lift. Gameplay images are processed on this phone and are not uploaded. " +
+                     "Enable GameLearner controls in Android Settings, then return here. " +
+                     "You can turn the service off in Settings at any time."
+@@ -610,9 +613,9 @@ class MainActivity : Activity() {
+         play.addView(note("Set pace, duration, targets and battery threshold in Games. Heat protection is automatic."))
+         val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+-        val about = section("GameLearner 2.5 Alpha",
++        val about = section("GameLearner 2.6 Alpha",
+             Build.MODEL + "  ·  Android " + Build.VERSION.RELEASE + "  ·  " + (info.totalMem / 1_073_741_824.0).roundToInt() + " GB RAM",3)
+         about.addView(note("Learning uses saved moves and estimated outcomes. It doesn’t retrain the model. Screen reading and decision speed vary by game."))
+         about.addView(button("Copy diagnostics"){
+-            val report="GameLearner 2.5 Alpha\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
++            val report="GameLearner 2.6 Alpha\nDevice: ${Build.MODEL} / Android ${Build.VERSION.SDK_INT}\n"+
+                 "Game: ${selected().packageName}\nModel: ${settings.modelLabel}\nGPU: ${settings.useGpu}\n"+
+                 "Controls: ${PlayerService.instance!=null}\nStatus: ${PlayerService.status}\n"+
+@@ -851,15 +854,6 @@ class MainActivity : Activity() {
+         worker.execute{
+             val result=runCatching{
+-                val data=contentResolver.openInputStream(uri)?.use{input->
+-                    val out=java.io.ByteArrayOutputStream()
+-                    val buf=ByteArray(32768);var total=0
+-                    while(true){
+-                        val n=input.read(buf);if(n<0)break
+-                        total+=n;require(total<=24_000_000){"Backup exceeds 24 MB."}
+-                        out.write(buf,0,n)
+-                    }
+-                    out.toString("UTF-8")
+-                }?:error("Could not open backup.")
+-                ExperienceStore(this).use{it.restoreJson(pkg,data)}
++                val input = contentResolver.openInputStream(uri) ?: error("Could not open backup.")
++                input.bufferedReader().use { reader -> ExperienceStore(this).use { it.readBackup(pkg,reader) } }
+             }
+             runOnUiThread{
+@@ -955,6 +949,9 @@ class MainActivity : Activity() {
+             val target = if (active.points.size > 1) " → " + coords(active.points.last()) else ""
+             val source = if (active.watched) "Watch" else "Confirmed"
++            val other = active.second.firstOrNull()?.let {
++                "\nFinger 2 · " + coords(it) + if (active.second.size > 1) " → " + coords(active.second.last()) else ""
++            }.orEmpty()
+             mapDetail.text = getString(R.string.map_example,mapIndex+1,mapped.size,source,
+-                active.kind,active.duration,coords(active.points.first()) + target)
++                active.kind,active.duration,coords(active.points.first()) + target + other)
+         }
+     }
+@@ -1002,4 +999,5 @@ class MainActivity : Activity() {
+             memoryValues.forEach { it.text = "—" }
+             memoryText.setText(R.string.memory_loading)
++            sequenceText.text = ""
+             allPoints = emptyList()
+             groupMap()
+@@ -1009,5 +1007,6 @@ class MainActivity : Activity() {
+         nextMemoryRefresh = android.os.SystemClock.elapsedRealtime()+8000L
+         worker.execute {
+-            val result = runCatching { ExperienceStore(this).use { it.stats(pkg) to it.confirmedControls(pkg,scope) } }
++            val result = runCatching { ExperienceStore(this).use { Triple(it.stats(pkg), it.confirmedControls(pkg,scope),
++                it.linkCount(pkg,scope) to it.clueCount(pkg,scope)) } }
+             runOnUiThread {
+                 memoryRefreshing = false
+@@ -1018,5 +1017,6 @@ class MainActivity : Activity() {
+                     return@runOnUiThread
+                 }
+-                result.onSuccess { (stats,points) ->
++                result.onSuccess { (stats,points,learned) ->
++                    sequenceText.text = getString(R.string.lesson_signals,learned.first,learned.second)
+                     memoryCount = "${stats.states} states · ${stats.watched} watched · ${stats.positive} positive · ${stats.negative} negative"
+                     listOf(stats.states.toLong(),stats.watched.toLong(),stats.positive).forEachIndexed { i,n -> memoryValues[i].text=n.toString() }
+@@ -1042,6 +1042,6 @@ class MainActivity : Activity() {
+         else if (requestCode == 11) worker.execute {
+             try {
+-                val json = ExperienceStore(this).use { it.exportJson(exportGame) }
+-                checkNotNull(contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(json) }
++                val destination = checkNotNull(contentResolver.openOutputStream(uri,"wt"))
++                destination.bufferedWriter().use { writer -> ExperienceStore(this).use { it.writeBackup(exportGame,writer) } }
+                 runOnUiThread { toast("Memory exported.") }
+             } catch (error: Exception) { runOnUiThread { toast("Export failed: " + error.message) } }
+diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+index 9951a0d..0fbd51d 100644
+--- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
++++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
+@@ -74,4 +74,6 @@ class PlayerService : AccessibilityService() {
+     private var playButton: Button? = null
+     private var executeButton: Button? = null
++    private var ratingRow: View? = null
++    private var skipDecision: (() -> Unit)? = null
+     private var decision: (() -> Unit)? = null
+     private var decisionDiscard: (() -> Unit)? = null
+@@ -597,39 +599,27 @@ class PlayerService : AccessibilityService() {
+             return
+         }
+-        if (action.kind !in listOf("tap", "hold", "swipe") ||
+-            action.points.isEmpty() || action.durationMs !in 80L..1200L ||
+-            (action.kind in listOf("tap", "hold") && action.points.size != 1) ||
+-            (action.kind == "swipe" && action.points.size !in 2..24)) {
++        if (!action.validGesture()) {
+             callback(false, "The action is not a supported bounded gesture.")
+             return
+         }
+-        if (action.points.any { !it.x.isFinite() || !it.y.isFinite() || it.x !in 0f..1f || it.y !in 0f..1f }) {
+-            callback(false, "The action contains invalid coordinates.")
+-            return
+-        }
+         if (!frame.bands.permits(action)) {
+             callback(false, "Touch blocked in the ad area.")
+             return
+         }
+-        val projected = action.points.map { point ->
+-            Pair(
+-                currentBounds.left + point.x * (currentBounds.width() - 1),
+-                currentBounds.top + point.y * (currentBounds.height() - 1),
+-            )
+-        }
+         val controls = overlay
+-        // Make our own overlay non-touchable during every injected gesture. It must not
+-        // take focus or intercept a tap even if Samsung changes the overlay touch region.
+         val hideForGesture = controls != null
+-        val path = Path()
+-        projected.forEachIndexed { index, point ->
+-            val x = point.first
+-            val y = point.second
+-            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
++        val builder = GestureDescription.Builder().setDisplayId(Display.DEFAULT_DISPLAY)
++        val paths = action.fingers().map { finger ->
++            val path = Path()
++            val projected = finger.points.mapIndexed { index, point ->
++                val x = currentBounds.left + point.x * (currentBounds.width() - 1)
++                val y = currentBounds.top + point.y * (currentBounds.height() - 1)
++                if (index == 0) path.moveTo(x,y) else path.lineTo(x,y)
++                x to y
++            }
++            builder.addStroke(GestureDescription.StrokeDescription(path,finger.delayMs,finger.durationMs))
++            projected
+         }
+-        val gesture = GestureDescription.Builder()
+-            .setDisplayId(Display.DEFAULT_DISPLAY)
+-            .addStroke(GestureDescription.StrokeDescription(path, 0L, action.durationMs))
+-            .build()
++        val gesture = builder.build()
+         val token = sessionEpoch.get()
+         val expectedId = window.id
+@@ -671,5 +661,7 @@ class PlayerService : AccessibilityService() {
+             val region = Region()
+             now.getRegionInScreen(region)
+-            val segments = if (projected.size == 1) listOf(projected.single() to projected.single()) else projected.zipWithNext()
++            val segments = paths.flatMap { path ->
++                if (path.size == 1) listOf(path.single() to path.single()) else path.zipWithNext()
++            }
+             val inside = segments.all { (a, b) ->
+                 val samples = max(1, (max(abs(a.first - b.first), abs(a.second - b.second)) / 8).roundToInt())
+@@ -687,5 +679,5 @@ class PlayerService : AccessibilityService() {
+                 }, handler)
+                 if (!accepted) finish(false, "Android rejected dispatchGesture. Check Accessibility permissions.")
+-                else handler.postDelayed({ finish(false, "Android did not acknowledge the gesture.") }, action.durationMs + 1800L)
++                else handler.postDelayed({ finish(false, "Android did not acknowledge the gesture.") }, action.totalMs + 1800L)
+             } catch (error: Throwable) {
+                 finish(false, PlayController.explain(error))
+@@ -760,6 +752,13 @@ class PlayerService : AccessibilityService() {
+         }.apply { isEnabled = false; alpha = .45f }
+         executeButton = execute
+-        val feedback = rowOf(miniButton("Good") { controller.feedback(true) },
+-            miniButton("Wrong") { controller.feedback(false) }, execute)
++        val feedback = rowOf(miniButton("Last good") { controller.feedback(true) },
++            miniButton("Last wrong") { controller.feedback(false) })
++        ratingRow = feedback
++        val approval = rowOf(miniButton("Skip") {
++            val skip = skipDecision
++            clearDecision()
++            skip?.invoke()
++        }, execute)
++        approval.visibility = View.GONE
+         val teach = rowOf(miniButton("Teach") { controller.teach() },
+             if (profile?.id == "practice") miniButton("Tap test") { testPracticeTap() }
+@@ -783,5 +782,5 @@ class PlayerService : AccessibilityService() {
+             val compact = visionSettings.compactControls
+             tools.text = if (compact) "Tools" else "Less"
+-            feedback.visibility = if (compact && decision == null) View.GONE else View.VISIBLE
++            feedback.visibility = if (compact || decision != null) View.GONE else View.VISIBLE
+             teach.visibility = if (compact) View.GONE else View.VISIBLE
+             vision.visibility = teach.visibility
+@@ -793,4 +792,5 @@ class PlayerService : AccessibilityService() {
+         }
+         column.addView(rowOf(play,tools,miniButton("Stop") { stopPlaying() }))
++        column.addView(approval)
+         column.addView(feedback)
+         column.addView(teach)
+@@ -849,6 +849,8 @@ class PlayerService : AccessibilityService() {
+     }
+
+-    fun offerDecision(onDiscard: ()->Unit={}, callback: () -> Unit) {
++    fun offerDecision(onDiscard: ()->Unit={}, onSkip: ()->Unit, callback: () -> Unit) {
+         clearDecision()
++        skipDecision = onSkip
++        ratingRow?.visibility = View.GONE
+         decision=callback;decisionDiscard=onDiscard;executeButton?.isEnabled=true
+         // A reviewed suggestion must remain reachable even in compact mode.
+@@ -859,10 +861,10 @@ class PlayerService : AccessibilityService() {
+         val discard=decisionDiscard
+         decisionDiscard=null;decision=null;executeButton?.isEnabled=false
++        skipDecision = null
+         executeButton?.let {
+             it.alpha = .45f
+-            if (visionSettings.compactControls) {
+-                (it.parent as? View)?.visibility = View.GONE
+-                overlayText?.maxLines = 2
+-            }
++            (it.parent as? View)?.visibility = View.GONE
++            ratingRow?.visibility = if (visionSettings.compactControls) View.GONE else View.VISIBLE
++            if (visionSettings.compactControls) overlayText?.maxLines = 2
+         }
+         discard?.invoke()
+@@ -872,5 +874,5 @@ class PlayerService : AccessibilityService() {
+         clearDecision()
+         overlay?.let { runCatching { windowsManager.removeView(it) } }
+-        overlay = null; overlayText = null; playButton = null; executeButton = null; decision = null
++        overlay = null; ratingRow = null; overlayText = null; playButton = null; executeButton = null; decision = null
+     }
+
+diff --git a/app/src/main/java/app/gamelearner/access/WatchPanel.kt b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
+index d26fcf7..32f0f61 100644
+--- a/app/src/main/java/app/gamelearner/access/WatchPanel.kt
++++ b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
+@@ -17,5 +17,5 @@ import app.gamelearner.ui.Ink
+ import app.gamelearner.agent.GameAction
+ import app.gamelearner.agent.TouchPoint
+-import app.gamelearner.agent.WatchPolicy
++import app.gamelearner.agent.GuidedInput
+ import kotlin.math.roundToInt
+
+@@ -87,5 +87,5 @@ internal class WatchPanel(
+         heading.apply {
+             textSize = 12f
+-            maxLines = 2
++            maxLines = 3
+             setTextColor(mint)
+             gravity = Gravity.CENTER_VERTICAL
+@@ -95,5 +95,5 @@ internal class WatchPanel(
+             addView(heading, FrameLayout.LayoutParams(-1, -1))
+         }
+-        bar.addView(handle, LinearLayout.LayoutParams(-1, dp(43)))
++        bar.addView(handle, LinearLayout.LayoutParams(-1, dp(60)))
+         val row = LinearLayout(service)
+         for (button in listOf(switch, undo, save, discard)) row.addView(button,
+@@ -150,9 +150,9 @@ internal class WatchPanel(
+     }
+
+-    fun update(guided: Boolean, frozen: Boolean, busy: Boolean, count: Int, label: String, saving: Boolean) {
++    fun update(guided: Boolean, frozen: Boolean, busy: Boolean, count: Int, label: String, saving: Boolean, clues: Int) {
+         val mode = if (frozen) R.string.watch_paused else if (guided) R.string.watch_guided else R.string.watch_passive
+         heading.setTextColor(if (guided || frozen) gold else mint)
+         heading.text = service.resources.getQuantityString(R.plurals.watch_header, count,
+-            service.getString(mode), count, label)
++            service.getString(mode), count, if (clues > 0) "$clues to review · $label" else label)
+         switch.setText(if (guided) R.string.watch_passive else R.string.watch_guided)
+         switch.visibility = if (frozen) View.GONE else View.VISIBLE
+@@ -190,4 +190,5 @@ internal class WatchPanel(
+
+     fun overlaps(move: GameAction): Boolean {
++        if (move.second?.let { overlaps(it.action()) } == true) return true
+         if (!showing || bar.width <= 0 || bar.height <= 0) return true
+         val at = IntArray(2)
+@@ -226,6 +227,5 @@ internal class WatchPanel(
+
+     private inner class StrokeSurface : View(service) {
+-        private val points = ArrayList<TouchPoint>()
+-        private var began = 0L
++        private val input = GuidedInput(b.width(),b.height(),dp(10))
+         init {
+             background = GradientDrawable().apply {
+@@ -237,5 +237,5 @@ internal class WatchPanel(
+         }
+         private var tap: GameAction? = null
+-        fun reset() { points.clear(); tap = null }
++        fun reset() { input.reset(); tap = null }
+         override fun performClick(): Boolean {
+             super.performClick()
+@@ -247,23 +247,29 @@ internal class WatchPanel(
+         }
+         override fun onTouchEvent(event: MotionEvent): Boolean {
+-            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
++            val type = event.actionMasked
++            val time = event.eventTime
++            if (type == MotionEvent.ACTION_DOWN) {
+                 reset()
+                 if (!beginStroke()) return true
+-                began = event.eventTime
+-            } else if (points.isEmpty()) return true
+-            if (event.pointerCount != 1 || event.actionMasked == MotionEvent.ACTION_CANCEL ||
+-                event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || points.size >= 2048) {
+-                reset()
+-                gesture(null)
+-                return true
++            } else if (!input.active) return true
++            fun cancel(): Boolean { reset(); gesture(null); return true }
++            if (type == MotionEvent.ACTION_CANCEL || event.pointerCount !in 1..2) return cancel()
++            val id = event.getPointerId(event.actionIndex)
++            if (type == MotionEvent.ACTION_DOWN || type == MotionEvent.ACTION_POINTER_DOWN) {
++                if (!input.down(id,time)) return cancel()
+             }
+-            points += TouchPoint((event.rawX - b.left) / b.width(), (event.rawY - b.top) / b.height())
+-            if (event.actionMasked == MotionEvent.ACTION_UP) {
+-                val move = WatchPolicy.stroke(points, event.eventTime - began, b.width(), b.height(), dp(12))
+-                reset()
+-                if (move?.kind == "tap") {
+-                    tap = move
+-                    performClick()
+-                } else gesture(move)
++            for (i in 0 until event.pointerCount) {
++                val point = TouchPoint((event.getRawX(i) - b.left) / b.width(),(event.getRawY(i) - b.top) / b.height())
++                if (!input.point(event.getPointerId(i),time,point)) return cancel()
++            }
++            if (type == MotionEvent.ACTION_UP || type == MotionEvent.ACTION_POINTER_UP) {
++                if (!input.lift(id,time)) return cancel()
++                if (type == MotionEvent.ACTION_UP) {
++                    val move = input.finish()
++                    if (move?.kind == "tap" && move.second == null) {
++                        tap = move
++                        performClick()
++                    } else gesture(move)
++                }
+             }
+             return true
+diff --git a/app/src/main/java/app/gamelearner/agent/AdaptivePolicy.kt b/app/src/main/java/app/gamelearner/agent/AdaptivePolicy.kt
+index 397f9f3..fee62de 100644
+--- a/app/src/main/java/app/gamelearner/agent/AdaptivePolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/AdaptivePolicy.kt
+@@ -33,4 +33,5 @@ object VisualKey {
+     fun targetDistance(a: String, b: String, action: GameAction): Double {
+         if (!valid(a) || !valid(b) || action.points.isEmpty()) return 1.0
++        action.second?.let { return maxOf(targetDistance(a,b,action.copy(second=null)),targetDistance(a,b,it.action())) }
+         val points = action.points
+         if (points.any { !it.x.isFinite() || !it.y.isFinite() || it.x !in 0f..1f || it.y !in 0f..1f }) return 1.0
+@@ -59,6 +60,13 @@ internal object AdaptivePolicy {
+     fun sameAction(a: GameAction, b: GameAction): Boolean {
+         if (a.kind != b.kind || abs(a.durationMs - b.durationMs) > 300) return false
++        if (a.second != null || b.second != null) {
++            val one = a.second ?: return false
++            val two = b.second ?: return false
++            if (abs(one.delayMs-two.delayMs) > 140 || !sameAction(one.action(),two.action())) return false
++        }
+         val p = a.points
+         val q = b.points
++        if (a.kind in setOf("tap","hold")) return p.size == 1 && q.size == 1 &&
++            abs(p[0].x-q[0].x) < .0075f && abs(p[0].y-q[0].y) < .0075f
+         if (p.size == q.size && p.indices.all { near(p[it], q[it]) }) return true
+         if (a.kind != "swipe" || p.size < 2 || q.size < 2 ||
+diff --git a/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt b/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt
+index fbbbed7..5cefec2 100644
+--- a/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt
++++ b/app/src/main/java/app/gamelearner/agent/AgentPrompt.kt
+@@ -81,4 +81,5 @@ object AgentPrompt {
+         for (memory in candidates) {
+             if (recalled.length() >= 3) break
++            if (memory.action.extended || memory.source == ButtonSignals.SOURCE) continue
+             val action = JSONObject(memory.action.copy(
+                 reason = bounded(memory.action.reason, 100, 160),
+diff --git a/app/src/main/java/app/gamelearner/agent/ButtonSignals.kt b/app/src/main/java/app/gamelearner/agent/ButtonSignals.kt
+new file mode 100644
+index 0000000..2bf0270
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/ButtonSignals.kt
+@@ -0,0 +1,63 @@
++package app.gamelearner.agent
++
++import kotlin.math.abs
++
++/**
++ * A press-like appearance change is never evidence of a physical click by itself.
++ * A repeated, isolated change and return can only propose a reviewed tap.
++ */
++internal class ButtonSignals {
++    private var older: WatchScreen? = null
++    private var last: WatchScreen? = null
++    private val seen = mutableListOf<Pair<WatchScreen,GameAction>>()
++
++    fun clear() { older=null; last=null; seen.clear() }
++
++    fun observe(now: WatchScreen): Pair<WatchScreen,GameAction>? {
++        if (now.context.loading || now.context.phase != "unknown" || now.context.tutorial ||
++            WatchPolicy.restricted(now) || !VisualKey.valid(now.key)) { clear(); return null }
++        val a = older
++        val b = last
++        older = last
++        last = now
++        if (a == null || b == null || a.bands != now.bands || b.bands != now.bands ||
++            now.capturedAt-a.capturedAt !in 1L..3200L ||
++            VisualKey.distance(a.key,b.key) > .035 || VisualKey.distance(a.key,now.key) > .025 ||
++            VisionPolicy.labelsChanged(a.context,now.context)) return null
++        val possible = a.context.words.filter(::shape).mapNotNull { box ->
++            val tap = GameAction("tap",listOf(TouchPoint(box.x/100f,box.y/100f)),120,.8,
++                "Repeated visual change at ${box.x}%, ${box.y}%. Check before trying.","Visual clue")
++            if (!supports(now.context,tap) || !listOf(a,b,now).all { WatchPolicy.allowed(it,tap) } ||
++                VisualKey.targetDistance(a.key,b.key,tap)<.060 ||
++                VisualKey.targetDistance(a.key,now.key,tap)>.017) null else tap
++        }.distinctBy { it.points }.singleOrNull() ?: return null
++        older = null // Don't also count the inverse edge of a pulse.
++        seen.removeAll { now.capturedAt-it.first.capturedAt > 45000 }
++        val previous = seen.firstOrNull { (frame,move) ->
++            AdaptivePolicy.sameAction(possible,move) && VisualKey.targetDistance(frame.key,a.key,move) < .025
++        }
++        if (previous != null) {
++            seen.remove(previous)
++            return a to possible
++        }
++        if (seen.size >= 16) seen.removeAt(0)
++        seen.add(a to possible)
++        return null
++    }
++
++    companion object {
++        const val SOURCE = "visual-clue"
++        private fun shape(w: ScreenWord) = !w.fragment && !w.adSurface && !w.nativeClickable &&
++            (w.outlined || w.visualHint) && w.width in 4..40 && w.h in 3..18 &&
++            w.x in 6..94 && w.y in 9..93 && !FreeMenuPolicy.risky(w.text)
++
++        fun supports(context: GameContext, action: GameAction): Boolean {
++            if (context.phase != "unknown" || context.tutorial || context.loading ||
++                WatchPolicy.restricted(context) || DecisionGuard.riskyTarget(context.words,action)) return false
++            val p = action.points.singleOrNull() ?: return false
++            return action.kind=="tap" && !action.extended && context.words.any {
++                shape(it) && abs(p.x*100-it.x)<=2 && abs(p.y*100-it.y)<=2
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt b/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
+index 38c09b5..381e0c0 100644
+--- a/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/ContextPolicy.kt
+@@ -71,8 +71,17 @@ internal object ContextPolicy {
+         // A persistent Shop shortcut is not itself a purchase dialog. Keep actual
+         // payment/ad screens blocked and never touch the shortcut.
+-        val onlyShopShortcut=normalized.any{it=="shop"} && instructions.isNotEmpty() &&
+-            normalized.none{Regex("\\b(purchase|subscribe|subscription|buy now|confirm payment|payment method|watch ad|watch video|rewarded ad)\\b").containsMatchIn(it)} &&
+-            !DecisionGuard.blocked(clean.map{it.text})
+-        val phase=FreeMenuPolicy.phase(if(onlyShopShortcut)clean.filter{FreeMenuPolicy.normalize(it.text)!="shop"}.map{it.text} else clean.map{it.text})
++        val shops = clean.filter { !it.fragment && FreeMenuPolicy.normalize(it.text) == "shop" }
++        val hudEvidence = instructions.isNotEmpty() || normalized.any {
++            Regex("""^(level|wave|stage|score|round|time|hp|lives) [0-9]+( [0-9]+)?$""").matches(it)
++        } || clean.any { it.nativeClickable && FreeMenuPolicy.normalize(it.text) in
++            setOf("jump","attack","pause","fire","move","dodge","shoot") }
++        val shortcut = hudEvidence && shops.isNotEmpty() && shops.all {
++            (it.x !in 23..77 || it.y !in 20..80) && it.h <= 13 && it.width <= 25
++        } && clean.none { w ->
++            w.text.any { it in "$€£¥" } || Regex("""\b(purchase|subscribe|subscription|buy|confirm payment|payment method|watch ad|watch video|rewarded ad|offers?|price|checkout|bundle|sale|usd|cad)\b""")
++                .containsMatchIn(FreeMenuPolicy.normalize(w.text))
++        } && !DecisionGuard.blocked(clean.map { it.text })
++        // Remove only the shortcut for phase classification. It stays in the risk map.
++        val phase = FreeMenuPolicy.phase(if (shortcut) normalized.filter { it != "shop" } else normalized)
+         val loading=normalized.any { it in setOf("loading", "loading level", "please wait", "connecting", "initializing", "downloading") }
+         val tutorial=!loading && (instructions.isNotEmpty() || normalized.any{cue.containsMatchIn(it)}) && phase !in setOf("win","loss","blocked")
+@@ -173,4 +182,7 @@ internal class ContextTrials {
+             (VisualKey.distance(t.key,key)<.014 || t.cues.isNotBlank() && t.cues==c.cueKey) &&
+             VisualKey.targetDistance(t.key,key,t.action)<.05
++    fun skipped(key:String,c:GameContext,action:GameAction):Boolean = recent.any {
++        it.result == "skipped" && matching(it,key,c) && AdaptivePolicy.sameAction(it.action,action)
++    }
+     fun avoided(key:String,c:GameContext,action:GameAction):Boolean {
+         val matches=recent.filter{matching(it,key,c) && AdaptivePolicy.sameAction(it.action,action)}
+diff --git a/app/src/main/java/app/gamelearner/agent/DashboardPolicy.kt b/app/src/main/java/app/gamelearner/agent/DashboardPolicy.kt
+index dc6a225..4a54f3d 100644
+--- a/app/src/main/java/app/gamelearner/agent/DashboardPolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/DashboardPolicy.kt
+@@ -2,5 +2,5 @@ package app.gamelearner.agent
+
+ internal data class ControlPoint(val kind: String, val points: List<TouchPoint>, val aspect: Float,
+-                                val duration: Long, val watched: Boolean)
++                                val duration: Long, val watched: Boolean, val second: List<TouchPoint> = emptyList())
+
+ internal enum class LaunchMode { PLAY, WATCH, TEACH, VISION }
+@@ -18,5 +18,5 @@ internal object DashboardPolicy {
+     fun mapGroup(points: List<ControlPoint>, landscape: Boolean) = points.filter {
+         (it.aspect > 1f) == landscape && it.aspect in .11f..9.01f && it.points.isNotEmpty() &&
+-            it.points.all { point -> point.x in 0f..1f && point.y in 0f..1f }
++            (it.points + it.second).all { point -> point.x in 0f..1f && point.y in 0f..1f }
+     }
+ }
+diff --git a/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt b/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
+index 5c6dee0..92bca05 100644
+--- a/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
++++ b/app/src/main/java/app/gamelearner/agent/DecisionGuard.kt
+@@ -7,4 +7,5 @@ internal object DecisionGuard {
+     fun blocked(lines:List<String>):Boolean = lines.any{payment.containsMatchIn(FreeMenuPolicy.normalize(it))}
+     fun riskyTarget(words:List<ScreenWord>,action:GameAction):Boolean {
++        if(action.second?.let { riskyTarget(words,it.action()) } == true) return true
+         if(action.points.isEmpty())return false
+         val path=action.points
+diff --git a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
+index 3e588d9..faf69dc 100644
+--- a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
++++ b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
+@@ -10,5 +10,5 @@ import org.json.JSONObject
+ /** Local per-game memory. Learned rows persist; only old unscored observations are pruned. */
+ class ExperienceStore(context: Context) :
+-    SQLiteOpenHelper(context.applicationContext, "game_learner_memory.db", null, 2) {
++    SQLiteOpenHelper(context.applicationContext, "game_learner_memory.db", null, 3) {
+
+     private data class Stored(val candidate: MemoryCandidate, val signature: FloatArray)
+@@ -46,12 +46,24 @@ class ExperienceStore(context: Context) :
+         )
+         db.execSQL("CREATE INDEX experiences_scope ON experiences(game, goal, id)")
++        createLinks(db)
+     }
+
+     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+-        if (oldVersion == 1 && newVersion == 2) {
++        require(oldVersion in 1..2 && newVersion == 3)
++        if (oldVersion == 1) {
+             db.execSQL("ALTER TABLE experiences ADD COLUMN auto_good INTEGER NOT NULL DEFAULT 0")
+             db.execSQL("ALTER TABLE experiences ADD COLUMN auto_bad INTEGER NOT NULL DEFAULT 0")
+             db.execSQL("ALTER TABLE experiences ADD COLUMN visual_key TEXT NOT NULL DEFAULT ''")
+-        } else throw IllegalStateException("Unsupported memory migration: $oldVersion to $newVersion")
++        }
++        createLinks(db)
++    }
++
++    private fun createLinks(db: SQLiteDatabase) {
++        db.execSQL("CREATE TABLE watch_next (first_id INTEGER NOT NULL, next_id INTEGER NOT NULL, " +
++            "seen INTEGER NOT NULL, PRIMARY KEY(first_id,next_id))")
++        db.execSQL("CREATE INDEX watch_incoming ON watch_next(next_id)")
++        db.execSQL("CREATE TRIGGER remove_watch_links AFTER DELETE ON experiences BEGIN " +
++            "DELETE FROM watch_next WHERE first_id=OLD.id OR next_id=OLD.id; END")
++        db.execSQL("CREATE INDEX restore_lookup ON experiences(game,goal,substr(visual_key,1,48))")
+     }
+
+@@ -83,11 +95,16 @@ class ExperienceStore(context: Context) :
+             val id = existing.candidate.recall.id
+             if (WatchPolicy.confirmed(source)) {
+-                // Preserve the original ID, run history and any veto if a player
+-                // demonstrates a move previously discovered by the model.
+-                if (source == WatchPolicy.SOURCE && existing.candidate.recall.source != source) {
+-                    writableDatabase.execSQL("UPDATE experiences SET source=? WHERE id=?", arrayOf<Any>(source, id))
+-                    updateCached(id) { it.copy(source = source) }
+-                }
+-                feedback(id, true)
++                // Keep the evidence ID, including vetoes, but take precise coordinates,
++                // path and timing from the human demonstration, never the old estimate.
++                val old = existing.candidate.recall
++                val label = if (old.source == WatchPolicy.SOURCE) old.source else source
++                val corrected = if (old.action.stateSummary.startsWith("Y5|"))
++                    action.copy(stateSummary=old.action.stateSummary) else action
++                writableDatabase.execSQL("UPDATE experiences SET action=?,source=?,good=min(good+1,1000000)," +
++                    "signature=?,visual_key=?,created_at=? WHERE id=?",arrayOf<Any>(
++                    corrected.toJson(),label,signatureJson(signature).toString(),visualKey,System.currentTimeMillis(),id))
++                signature.copyInto(existing.signature)
++                updateCached(id) { it.copy(action=corrected,source=label,visualKey=visualKey,good=(it.good+1).coerceAtMost(1_000_000)) }
++                hintCache = null
+             }
+             return id
+@@ -138,5 +155,15 @@ class ExperienceStore(context: Context) :
+         db.beginTransaction()
+         try {
+-            for (m in moves) ids += record(game, goal, m.signature, m.action, WatchPolicy.SOURCE, m.key)
++            var last = 0L
++            for (m in moves) {
++                require(m.action.validGesture() && VisualKey.valid(m.key))
++                val id = record(game,goal,m.signature,m.action,if (m.visual) ButtonSignals.SOURCE else WatchPolicy.SOURCE,m.key)
++                if (!m.visual && m.follows && last > 0 && last != id) {
++                    db.execSQL("INSERT OR IGNORE INTO watch_next(first_id,next_id,seen) VALUES(?,?,0)",arrayOf(last,id))
++                    db.execSQL("UPDATE watch_next SET seen=min(seen+1,1000000) WHERE first_id=? AND next_id=?",arrayOf(last,id))
++                }
++                ids += id
++                last = if (m.visual) 0L else id
++            }
+             db.setTransactionSuccessful()
+         } finally {
+@@ -146,4 +173,25 @@ class ExperienceStore(context: Context) :
+     }
+
++    // Every step still needs its own eligible visual match. A link can only rank those matches.
++    internal fun nextMoves(game: String,goal: String,previous: Long): List<Long> {
++        if (previous <= 0) return emptyList()
++        val ids = mutableListOf<Long>()
++        readableDatabase.rawQuery("SELECT w.next_id FROM watch_next w JOIN experiences a ON a.id=w.first_id " +
++            "JOIN experiences b ON b.id=w.next_id WHERE w.first_id=? AND a.game=? AND a.goal=? " +
++            "AND b.game=a.game AND b.goal=a.goal AND a.bad=0 AND b.bad=0 AND a.good>0 AND b.good>0 " +
++            "AND b.auto_bad<b.auto_good+2 ORDER BY w.seen DESC,w.next_id DESC LIMIT 12",
++            arrayOf(previous.toString(),game,goal)).use { c -> while(c.moveToNext()) ids.add(c.getLong(0)) }
++        return ids
++    }
++
++    internal fun clueCount(game:String,goal:String): Int = readableDatabase.rawQuery(
++        "SELECT COUNT(*) FROM experiences WHERE game=? AND goal=? AND source=? AND good=0 AND bad=0",
++        arrayOf(game,goal,ButtonSignals.SOURCE)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
++
++    internal fun linkCount(game:String,goal:String): Int = readableDatabase.rawQuery(
++        "SELECT COUNT(*) FROM watch_next w JOIN experiences a ON a.id=w.first_id JOIN experiences b ON b.id=w.next_id " +
++        "WHERE a.game=? AND a.goal=? AND a.good>0 AND a.bad=0 AND b.good>0 AND b.bad=0 AND b.auto_bad<b.auto_good+2",
++        arrayOf(game,goal)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
++
+     internal fun watchedHints(game: String, goal: String): String {
+         loadScope(game, goal)
+@@ -201,5 +249,5 @@ class ExperienceStore(context: Context) :
+                     fun long(name: String) = cursor.getLong(cursor.getColumnIndexOrThrow(name))
+                     fun count(name: String) = long(name).coerceIn(0, 1_000_000).toInt()
+-                    val recall = Recall(long("id"), GameAction.parse(str("action")), 0.0,
++                    val recall = Recall(long("id"), GameAction.fromMemory(str("action")), 0.0,
+                         count("good"), count("bad"), str("source"),
+                         str("outcome").takeIf { it in OUTCOMES } ?: "unknown",
+@@ -268,13 +316,13 @@ class ExperienceStore(context: Context) :
+         val result = mutableListOf<ControlPoint>()
+         readableDatabase.rawQuery("SELECT action,signature,source FROM experiences " +
+-            "WHERE game=? AND goal=? AND good>0 AND bad=0 ORDER BY id DESC LIMIT 80",
++            "WHERE game=? AND goal=? AND good>0 AND bad=0 ORDER BY created_at DESC,id DESC LIMIT 80",
+             arrayOf(game, goal)).use { c ->
+             while (c.moveToNext()) {
+                 val point = runCatching {
+-                    val action = GameAction.parse(c.getString(0))
++                    val action = GameAction.fromMemory(c.getString(0))
+                     val fraction = parseSignature(c.getString(1))[0]
+                     if (action.points.isEmpty() || fraction !in .1f.. .9f) null else
+                         ControlPoint(action.kind, action.points, fraction / (1f - fraction),
+-                            action.durationMs, c.getString(2) == WatchPolicy.SOURCE)
++                            action.totalMs, c.getString(2) == WatchPolicy.SOURCE,action.second?.points.orEmpty())
+                 }.getOrNull()
+                 if (point != null) result.add(point)
+@@ -307,22 +355,26 @@ class ExperienceStore(context: Context) :
+         writableDatabase.delete("experiences", "game = ?", arrayOf(game))
+         invalidateCache()
+-        invalidateCache()
+     }
+
+-    fun exportJson(game: String): String {
++    fun exportJson(game: String) = java.io.StringWriter().also { writeBackup(game,it) }.toString()
++
++    internal fun writeBackup(game: String, out: java.io.Writer) {
+         requireGame(game)
+-        val rows = JSONArray()
+-        readableDatabase.query(
+-            "experiences", null, "game = ?", arrayOf(game), null, null, "id DESC",
+-        ).use { cursor ->
+-            while (cursor.moveToNext()) {
+-                fun str(name: String) = cursor.getString(cursor.getColumnIndexOrThrow(name))
+-                fun long(name: String) = cursor.getLong(cursor.getColumnIndexOrThrow(name))
+-                try {
+-                    rows.put(JSONObject().apply {
++        val db = readableDatabase
++        db.beginTransactionNonExclusive()
++        try {
++            val header = JSONObject().put("format","game-learner-experience").put("version",3)
++                .put("game",game).put("descriptor","rgb-grid8-hist16-aspect-v1").put("screenshots_included",false)
++            out.write(header.toString().dropLast(1) + ",\"experiences\":[")
++            var comma = false
++            db.query("experiences",null,"game=?",arrayOf(game),null,null,"id ASC").use { cursor ->
++                while (cursor.moveToNext()) {
++                    fun str(name: String) = cursor.getString(cursor.getColumnIndexOrThrow(name))
++                    fun long(name: String) = cursor.getLong(cursor.getColumnIndexOrThrow(name))
++                    val row = JSONObject().apply {
+                         put("id", long("id"))
+                         put("goal", str("goal"))
+                         put("signature", signatureJson(parseSignature(str("signature"))))
+-                        put("action", JSONObject(GameAction.parse(str("action")).toJson()))
++                        put("action", JSONObject(GameAction.fromMemory(str("action")).toJson()))
+                         put("source", str("source"))
+                         put("human_good", long("good"))
+@@ -333,41 +385,40 @@ class ExperienceStore(context: Context) :
+                         put("visual_key", str("visual_key"))
+                         put("created_at_ms", long("created_at"))
+-                    })
+-                } catch (_: IllegalArgumentException) {
+-                    // Invalid rows are not exported as reusable actions.
+-                } catch (_: org.json.JSONException) {
+-                    // Keep the export readable if one row has been corrupted.
++                    }
++                    if (comma) out.write(",")
++                    out.write(row.toString())
++                    comma = true
+                 }
+             }
+-        }
+-        return JSONObject().apply {
+-            put("format", "game-learner-experience")
+-            put("version", 2)
+-            put("game", game)
+-            put("descriptor", "rgb-grid8-hist16-aspect-v1")
+-            put("screenshots_included", false)
+-            put("experiences", rows)
+-        }.toString(2)
++            out.write("],\"links\":[")
++            comma = false
++            db.rawQuery("SELECT w.first_id,w.next_id,w.seen FROM watch_next w " +
++                "JOIN experiences a ON a.id=w.first_id JOIN experiences b ON b.id=w.next_id " +
++                "WHERE a.game=? AND a.game=b.game AND a.goal=b.goal", arrayOf(game)).use { c ->
++                while(c.moveToNext()) {
++                    if (comma) out.write(",")
++                    out.write(JSONObject().put("from",c.getLong(0)).put("to",c.getLong(1)).put("seen",c.getInt(2)).toString())
++                    comma = true
++                }
++            }
++            out.write("]}")
++            out.flush()
++            db.setTransactionSuccessful()
++        } finally { db.endTransaction() }
+     }
+
+-    /** Only accept a compatible backup for the selected game. Merge, never replace evidence. */
+-    fun restoreJson(game:String,document:String):Int {
++    fun restoreJson(game: String, document: String) = readBackup(game,document.reader())
++
++    internal fun readBackup(game: String, input: java.io.Reader): Int {
+         requireGame(game)
+-        require(document.length<=24_000_000) { "Backup is too large." }
+-        val root=JSONObject(document)
+-        require(root.optString("format")=="game-learner-experience" && root.optInt("version")==2 &&
+-            root.optString("descriptor")=="rgb-grid8-hist16-aspect-v1") { "Incompatible memory backup." }
+-        require(root.optString("game")==game) { "Backup belongs to a different game." }
+-        val rows=root.getJSONArray("experiences")
+-        require(rows.length()<=10000) { "Backup exceeds 10,000 experiences." }
+-        val db=writableDatabase
++        val db = writableDatabase
+         db.beginTransaction()
+-        try{
+-            var restored=0
+-            for(i in 0 until rows.length()){
+-                val row=rows.getJSONObject(i)
++        try {
++            var restored = 0
++            db.execSQL("CREATE TEMP TABLE imported_ids(old_id INTEGER PRIMARY KEY,local_id INTEGER NOT NULL)")
++            MemoryBackup.read(input,game,entry = { row ->
+                 val goal=row.getString("goal");requireScope(game,goal)
+                 val sig=signatureJson(parseSignature(row.getJSONArray("signature").toString())).toString()
+-                val parsed=GameAction.parse(row.getJSONObject("action").toString())
++                val parsed=GameAction.fromMemory(row.getJSONObject("action").toString())
+                 require(parsed.kind in setOf("tap","hold","swipe")) { "Backup contains an invalid gesture." }
+                 val action=parsed.toJson()
+@@ -375,5 +426,5 @@ class ExperienceStore(context: Context) :
+                 require(key.isEmpty()||VisualKey.valid(key)) { "Backup contains an invalid visual key." }
+                 fun count(name:String):Int{
+-                    val n=row.optLong(name,0L)
++                    val n = if (row.has(name)) row.get(name).toString().toLongOrNull() ?: throw IllegalArgumentException("Invalid counter") else 0L
+                     require(n in 0L..1000000L) { "Invalid evidence counter." }
+                     return n.toInt()
+@@ -387,29 +438,51 @@ class ExperienceStore(context: Context) :
+                 val outcome=row.optString("observed_outcome","unknown")
+                 require(outcome in OUTCOMES) { "Invalid outcome." }
+-                val match=arrayOf(game,goal,sig,action,key)
++                val match=arrayOf(game,goal,key.take(48),sig,action,key)
+                 var existing:Long?=null
+-                db.rawQuery("SELECT id FROM experiences WHERE game=? AND goal=? AND signature=? AND action=? AND visual_key=? LIMIT 1",match).use{
++                db.rawQuery("SELECT id FROM experiences WHERE game=? AND goal=? AND substr(visual_key,1,48)=? AND signature=? AND action=? AND visual_key=? LIMIT 1",match).use{
+                     if(it.moveToFirst())existing=it.getLong(0)
+                 }
+                 val id=existing
+-                if(id!=null){
++                val localId = if(id!=null){
+                     if (watched) db.execSQL("UPDATE experiences SET source=? WHERE id=?",
+                         arrayOf<Any>(WatchPolicy.SOURCE,id))
+                     db.execSQL("UPDATE experiences SET good=max(good,?),bad=max(bad,?),auto_good=max(auto_good,?),auto_bad=max(auto_bad,?) WHERE id=?",arrayOf<Any>(hg,hb,ag,ab,id))
++                    id
+                 }else{
+                     db.insertOrThrow("experiences",null,ContentValues().apply{
+                         put("game",game);put("goal",goal);put("signature",sig);put("action",action)
+-                        put("source",if (watched) WatchPolicy.SOURCE else "restored");put("good",hg);put("bad",hb);put("auto_good",ag);put("auto_bad",ab)
++                        put("source",when { watched -> WatchPolicy.SOURCE; row.optString("source")==ButtonSignals.SOURCE -> ButtonSignals.SOURCE; else -> "restored" });put("good",hg);put("bad",hb);put("auto_good",ag);put("auto_bad",ab)
+                         put("outcome",outcome);put("visual_key",key)
+                         put("created_at",row.optLong("created_at_ms",System.currentTimeMillis()).coerceIn(0,System.currentTimeMillis()))
+                     })
+                 }
++                if (row.has("id")) {
++                    val oldId = row.getLong("id")
++                    require(oldId > 0)
++                    db.execSQL("INSERT INTO imported_ids VALUES(?,?)",arrayOf(oldId,localId))
++                }
+                 restored++
+-            }
++            }, link = { row ->
++                val seen = row.getInt("seen")
++                require(seen in 1..1_000_000)
++                val lookup = arrayOf(row.getLong("from").toString(),row.getLong("to").toString(),game)
++                db.rawQuery("SELECT a.id,b.id FROM imported_ids x JOIN experiences a ON x.local_id=a.id " +
++                    "JOIN imported_ids y ON y.old_id=?2 JOIN experiences b ON b.id=y.local_id " +
++                    "WHERE x.old_id=?1 AND a.game=?3 AND a.game=b.game AND a.goal=b.goal",lookup).use { c ->
++                    require(c.moveToFirst()) { "Invalid lesson link." }
++                    val a=c.getLong(0)
++                    val b=c.getLong(1)
++                    if (a != b) {
++                        db.execSQL("INSERT OR IGNORE INTO watch_next VALUES(?,?,?)",arrayOf<Any>(a,b,seen))
++                        db.execSQL("UPDATE watch_next SET seen=max(seen,?) WHERE first_id=? AND next_id=?",
++                            arrayOf<Any>(seen,a,b))
++                    }
++                }
++            })
++            db.execSQL("DROP TABLE imported_ids")
+             db.setTransactionSuccessful()
+             return restored
+-        }finally{
+-            db.endTransaction()
+-            invalidateCache()
++        } finally {
++            try { db.endTransaction() } finally { invalidateCache() }
+         }
+     }
+diff --git a/app/src/main/java/app/gamelearner/agent/GameAction.kt b/app/src/main/java/app/gamelearner/agent/GameAction.kt
+index 332a92d..45ab4c1 100644
+--- a/app/src/main/java/app/gamelearner/agent/GameAction.kt
++++ b/app/src/main/java/app/gamelearner/agent/GameAction.kt
+@@ -6,4 +6,10 @@ import org.json.JSONObject
+ data class TouchPoint(val x: Float, val y: Float)
+
++/** A second contact can only originate in a validated player demonstration. */
++data class FingerStroke(val points: List<TouchPoint>, val delayMs: Long, val durationMs: Long) {
++    fun action() = GameAction(if (points.size > 1) "swipe" else if (durationMs >= 450) "hold" else "tap",
++        points, durationMs, 1.0)
++}
++
+ /** One bounded action against one freshly observed screen. Coordinates are normalized. */
+ data class GameAction(
+@@ -15,5 +21,11 @@ data class GameAction(
+     val stateSummary: String = "",
+     val previousOutcome: String = "unknown",
++    val second: FingerStroke? = null,
+ ) {
++    val totalMs get() = maxOf(durationMs, second?.let { it.delayMs + it.durationMs } ?: 0L)
++    val extended get() = second != null || durationMs > 1200 && kind in setOf("swipe","hold")
++    fun fingers() = listOfNotNull(FingerStroke(points,0,durationMs),second)
++    fun validGesture(): Boolean = kind in setOf("tap","hold","swipe") && runCatching { validate(this) }.isSuccess
++
+     fun toJson(): String {
+         validate(this)
+@@ -31,4 +43,13 @@ data class GameAction(
+                 })
+             }
++            second?.let { extra ->
++                put("second", JSONObject().apply {
++                    put("delay_ms",extra.delayMs)
++                    put("duration_ms",extra.durationMs)
++                    put("path",JSONArray().apply {
++                        extra.points.forEach { put(JSONObject().put("x",it.x.toDouble()).put("y",it.y.toDouble())) }
++                    })
++                })
++            }
+             put("duration_ms", durationMs)
+             put("confidence", confidence)
+@@ -54,5 +75,7 @@ data class GameAction(
+          * JSONTokener is intentionally not used here: Android's parser accepts non-JSON syntax.
+          */
+-        fun parse(text: String): GameAction {
++        fun parse(text: String) = decode(text,false)
++        internal fun fromMemory(text: String) = decode(text,true)
++        private fun decode(text: String, saved: Boolean): GameAction {
+             require(text.length <= 16_384) { "Action response is too long." }
+             val trimmed = text.trim { it == ' ' || it == '\t' || it == '\r' || it == '\n' }
+@@ -65,5 +88,5 @@ data class GameAction(
+             val parsed = StrictJson(payload).read()
+             require(parsed is Map<*, *>) { "Action must be a JSON object." }
+-            require(parsed.keys.all { it is String && it in fields }) { "Unknown action field." }
++            require(parsed.keys.all { it is String && (it in fields || saved && it == "second") }) { "Unknown action field." }
+
+             fun string(key: String, default: String? = null): String {
+@@ -118,6 +141,23 @@ data class GameAction(
+             // Check before conversion to Long so an oversized floating value cannot saturate.
+             require(duration in 0.0..6_000.0) { "duration_ms is out of range." }
++            if (!saved && kind in setOf("tap","hold","swipe")) require(duration <= 1200)
++            val second = if ("second" in parsed) {
++                val contact = parsed["second"] as? Map<*,*> ?: throw IllegalArgumentException("Invalid contact")
++                require(contact.keys == setOf("path","duration_ms","delay_ms"))
++                fun time(name: String): Long {
++                    val value = contact[name] as? Double ?: throw IllegalArgumentException("Invalid timing")
++                    require(value in 0.0..4000.0 && value.toLong().toDouble() == value)
++                    return value.toLong()
++                }
++                val path = contact["path"] as? List<*> ?: throw IllegalArgumentException("Missing second path")
++                require(path.size in 1..24)
++                FingerStroke(path.map {
++                    val p = it as? Map<*,*> ?: throw IllegalArgumentException("Missing point")
++                    require(p.keys == setOf("x","y"))
++                    TouchPoint(coordinate(p["x"],"x"),coordinate(p["y"],"y"))
++                },time("delay_ms"),time("duration_ms"))
++            } else null
+             return GameAction(
+-                kind = kind,
++                kind = kind, second = second,
+                 points = points,
+                 durationMs = duration.toLong(),
+@@ -138,10 +178,18 @@ data class GameAction(
+                 "Touch coordinates must be finite and normalized to 0..1."
+             }
++            action.second?.let {
++                require(action.kind in setOf("tap","hold","swipe") && it.points.size in 1..24 &&
++                    it.delayMs in 0 until action.durationMs && it.durationMs in 80L..4000L &&
++                    it.delayMs + it.durationMs <= 4000)
++            }
++            if (action.extended) require(action.fingers().all { finger ->
++                finger.points.all { it.x in .02f.. .98f && it.y in .02f.. .98f }
++            })
+             when (action.kind) {
+-                "tap", "hold" -> require(action.points.size == 1 && action.durationMs in 80L..1_200L) {
+-                    "A tap or hold needs one point and a duration of 80..1200 ms."
++                "tap", "hold" -> require(action.points.size == 1 && action.durationMs in 80L..(if (action.kind=="hold") 4000L else 1200L)) {
++                    "A tap or hold needs one point and a duration of bounded timing."
+                 }
+-                "swipe" -> require(action.points.size in 2..24 && action.durationMs in 80L..1_200L) {
+-                    "A swipe needs 2..24 points and a duration of 80..1200 ms."
++                "swipe" -> require(action.points.size in 2..24 && action.durationMs in 80L..4000L) {
++                    "A swipe needs 2..24 points and a duration of bounded timing."
+                 }
+                 "wait" -> require(action.points.isEmpty() && action.durationMs in 200L..6_000L) {
+diff --git a/app/src/main/java/app/gamelearner/agent/GuidedInput.kt b/app/src/main/java/app/gamelearner/agent/GuidedInput.kt
+new file mode 100644
+index 0000000..8b3ce1d
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/GuidedInput.kt
+@@ -0,0 +1,47 @@
++package app.gamelearner.agent
++
++/** Collects one physical gesture in a visible Guided panel. Pointer IDs survive index changes. */
++internal class GuidedInput(private val width: Int, private val height: Int, private val slop: Int) {
++    private class Trace(val down: Long) {
++        val path = arrayListOf<TouchPoint>()
++        var up: Long? = null
++    }
++    private val traces = linkedMapOf<Int,Trace>()
++    val active get() = traces.isNotEmpty()
++    fun reset() = traces.clear()
++
++    fun down(id: Int, time: Long): Boolean {
++        if (id in traces || traces.size >= 2 || traces.values.any { it.up != null }) return false
++        traces[id] = Trace(time)
++        return true
++    }
++    fun point(id: Int, time: Long, p: TouchPoint): Boolean {
++        val trace = traces[id] ?: return false
++        if (trace.up != null || trace.path.size >= 2048 || time - traces.values.first().down !in 0L..4000L ||
++            p.x !in .02f.. .98f || p.y !in .02f.. .98f) return false
++        trace.path.add(p)
++        return true
++    }
++    fun lift(id: Int, time: Long): Boolean {
++        val trace = traces[id] ?: return false
++        if (trace.up != null || time < trace.down || time-traces.values.first().down > 4000) return false
++        trace.up = time
++        return true
++    }
++    fun finish(): GameAction? {
++        val strokes = traces.values.toList()
++        reset()
++        if (strokes.isEmpty() || strokes.any { it.up == null }) return null
++        fun move(trace: Trace): GameAction? {
++            val elapsed = (trace.up ?: return null) - trace.down
++            val stroke = WatchPolicy.stroke(trace.path,minOf(elapsed,1200L),width,height,slop) ?: return null
++            return stroke.copy(durationMs = elapsed.coerceAtLeast(80))
++        }
++        val first = move(strokes.first()) ?: return null
++        val extra = strokes.getOrNull(1)?.let {
++            val other = move(it) ?: return null
++            FingerStroke(other.points,it.down-strokes.first().down,other.durationMs)
++        }
++        return first.copy(second=extra).takeIf { it.validGesture() }
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/agent/MemoryBackup.kt b/app/src/main/java/app/gamelearner/agent/MemoryBackup.kt
+new file mode 100644
+index 0000000..1bd1866
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/MemoryBackup.kt
+@@ -0,0 +1,89 @@
++package app.gamelearner.agent
++
++import android.util.JsonReader
++import android.util.JsonToken
++import java.io.FilterReader
++import java.io.Reader
++import org.json.JSONArray
++import org.json.JSONObject
++
++/** Limit individual values and nesting instead of the number of games or moves. */
++internal object MemoryBackup {
++    private class Guard(input: Reader) : FilterReader(input) {
++        var quoted = false
++        var escape = false
++        var length = 0
++        override fun read(buf: CharArray, off: Int, len: Int): Int {
++            val n = super.read(buf,off,len)
++            for (i in off until off+n) {
++                val c = buf[i]
++                if (escape) escape=false
++                else if (quoted && c=='\\') escape=true
++                else if (c=='"') { quoted = !quoted; length=0 }
++                else if (!quoted && (c.isWhitespace() || c in ",:[]{}")) length=0
++                require(++length <= 32768) { "Backup field is too large." }
++            }
++            return n
++        }
++    }
++
++    private fun row(input: JsonReader): JSONObject {
++        var nodes = 0
++        fun value(depth: Int): Any {
++            require(depth <= 7 && ++nodes <= 900) { "Invalid entry size." }
++            return when (input.peek()) {
++                JsonToken.BEGIN_OBJECT -> JSONObject().also { obj ->
++                    input.beginObject()
++                    while (input.hasNext()) {
++                        val field = input.nextName()
++                        require(field.length <= 64 && !obj.has(field))
++                        obj.put(field,value(depth+1))
++                    }
++                    input.endObject()
++                }
++                JsonToken.BEGIN_ARRAY -> JSONArray().also { data ->
++                    input.beginArray()
++                    while (input.hasNext()) data.put(value(depth+1))
++                    input.endArray()
++                }
++                JsonToken.NUMBER -> input.nextString().let { it.toLongOrNull() ?: it.toDouble().also { d -> require(d.isFinite()) } }
++                JsonToken.STRING -> input.nextString().also { require(it.length <= 4096) }
++                JsonToken.BOOLEAN -> input.nextBoolean()
++                else -> throw IllegalArgumentException("Invalid backup entry.")
++            }
++        }
++        return value(0) as? JSONObject ?: throw IllegalArgumentException("Expected a backup record.")
++    }
++
++    // Called inside a single SQLite transaction. Even a bad final field rolls the whole merge back.
++    fun read(reader: Reader, game: String, entry: (JSONObject) -> Unit, link: (JSONObject) -> Unit) {
++        val input = JsonReader(Guard(reader))
++        val fields = mutableSetOf<String>()
++        var version = 0
++        input.beginObject()
++        while (input.hasNext()) {
++            val name = input.nextName()
++            require(fields.add(name)) { "Duplicate backup section." }
++            when (name) {
++                "game" -> require(input.nextString()==game) { "Backup belongs to a different game." }
++                "format" -> require(input.nextString()=="game-learner-experience")
++                "version" -> { version=input.nextInt(); require(version in 2..3) }
++                "descriptor" -> require(input.nextString()=="rgb-grid8-hist16-aspect-v1")
++                "screenshots_included" -> require(!input.nextBoolean())
++                "experiences","links" -> {
++                    if (name=="links") require("experiences" in fields)
++                    input.beginArray()
++                    while (input.hasNext()) {
++                        val record = row(input)
++                        if (name=="experiences") entry(record) else link(record)
++                    }
++                    input.endArray()
++                }
++                else -> throw IllegalArgumentException("Unknown backup section.")
++            }
++        }
++        input.endObject()
++        require(input.peek()==JsonToken.END_DOCUMENT && fields.containsAll(listOf("format","game","version","descriptor","experiences"))
++            && (version==3) == ("links" in fields)) { "Incomplete backup." }
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+index b857374..2726b0f 100644
+--- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
++++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
+@@ -274,4 +274,5 @@ class PlayController(private val service: PlayerService) {
+                 if (!isCurrent(token)) return@execute
+                 var resolved=false
++                var resolvedFailure=false
+                 fun resolve(outcome:String){
+                     if(previous!=null && !resolved && isCurrent(token)){
+@@ -280,4 +281,5 @@ class PlayController(private val service: PlayerService) {
+                         runCatching{lab.outcome(previous.attempt,outcome,age)}
+                         trials.resolve(previous.key,previous.action,outcome)
++                        resolvedFailure = outcome == "failure" || outcome == "no_change"
+                         resolved=true
+                         main.post { if(isCurrent(token) && transition==previous)transition=null }
+@@ -289,4 +291,5 @@ class PlayController(private val service: PlayerService) {
+                 val words = context.words
+                 val menuPhase = context.phase
++                val yarnGame = game.packageName == "com.combo.yarnflow" && requestedGoal == game.defaultGoal
+                 val restricted = menuPhase == "blocked" || DecisionGuard.blocked(words.map { it.text })
+                 if (restricted || context.loading) {
+@@ -307,4 +310,5 @@ class PlayController(private val service: PlayerService) {
+                     return@execute
+                 }
++                if (!yarnGame && game.id != "practice") SessionMonitor.observe(context)
+                 lastContext = context
+                 val signature = ScreenFeatures.fromBitmap(frame.bitmap)
+@@ -317,4 +321,9 @@ class PlayController(private val service: PlayerService) {
+                     VisionPolicy.outcome(previous.before, context)?.let { resolve(it) }
+                 }
++                if (!yarnGame && activeWinCap > 0 && SessionMonitor.snapshot.wins-initialWins >= activeWinCap) {
++                    if (previous != null && !resolved) resolve("unknown")
++                    main.post { if (isCurrent(token)) pause("Win target reached. Learned memory saved.") }
++                    return@execute
++                }
+                 // A no-op is useful negative evidence for puzzles, but not for dynamic combat.
+                 if (previous != null && !resolved && !changed && !textChanged && (!dynamic || previous.source=="tutorial" || previous.action.stateSummary.startsWith("CTX|")) &&
+@@ -329,9 +338,8 @@ class PlayController(private val service: PlayerService) {
+                     signature, 20, history, key)
+                 val prior = history.onScreen(memories, key)
+-                val yarnGame = game.packageName == "com.combo.yarnflow" && requestedGoal == game.defaultGoal
+                 val stalled=trials.observe(key,context)
+                 if(discoveryEnabled && context.tutorial)runCatching{tutorialMemory.observe(game.packageName,context)}
+                 val tutorial = discoveryEnabled && context.tutorial
+-                fun rejectedMove(a: GameAction) = !frame.bands.permits(a) ||
++                fun rejectedMove(a: GameAction) = !frame.bands.permits(a) || trials.skipped(key,context,a) ||
+                     prior.history(a) == MoveHistory.AVOID ||
+                     AdaptivePolicy.rejected(a, memories, key) ||
+@@ -344,7 +352,15 @@ class PlayController(private val service: PlayerService) {
+                     ContextPolicy.taughtTutorial(context, memories, prior, key, ::rejectedMove) else null
+                 val menuMove = if (tutorial) null else VisionMenu.pick(words, menuPhase)?.takeUnless(::rejectedMove)
+-                val known = if (yarnGame || tutorial || menuPhase != "unknown" || discoveryEnabled && stalled >= 2) null
+-                    else prior.recall(memories.filterNot { rejectedMove(it.action) }, key, stepNumber,
+-                        settings.exploreStrategies && learningEnabled)
++                val eligible = if (yarnGame || tutorial || menuPhase != "unknown") emptyList()
++                    else memories.filterNot { it.source == ButtonSignals.SOURCE || rejectedMove(it.action) }
++                val linked = if (previous != null && eligible.isNotEmpty() && age < 15000 && changed && !resolvedFailure)
++                    prior.linked(eligible,key,memory.nextMoves(game.packageName,memoryGoal(game,requestedGoal),previous.id))
++                    else null
++                val known = linked ?: if (eligible.isEmpty() || discoveryEnabled && stalled >= 2) null
++                    else prior.recall(eligible,key,stepNumber,settings.exploreStrategies && learningEnabled)
++                val clue = if (known == null && !yarnGame && !tutorial && menuPhase=="unknown") memories.firstOrNull {
++                    it.source == ButtonSignals.SOURCE && it.bad == 0 && AdaptivePolicy.matches(it,key) &&
++                        !rejectedMove(it.action) && ButtonSignals.supports(context,it.action)
++                } else null
+                 val discovering=discoveryEnabled && (tutorial || stalled>=2 || known==null)
+                 // Audit the last model move when needed, and periodically audit remembered actions.
+@@ -460,7 +476,10 @@ class PlayController(private val service: PlayerService) {
+                     SessionMonitor.phase(menuPhase)
+                     if(previous!=null)resolve(if(menuPhase=="win")"progress" else if(menuPhase=="loss")"failure" else "unknown")
++                } else if (clue != null) {
++                    action = clue.action
++                    source = ButtonSignals.SOURCE
+                 } else if (known != null && ((!needAudit && prior.history(known.action) != MoveHistory.RECHECK) ||
+                     !settings.hasGameModel(game.packageName))) {
+-                    val reason = when (prior.history(known.action)) {
++                    val reason = if (linked != null) "Matched the next step you showed." else when (prior.history(known.action)) {
+                         MoveHistory.TAUGHT -> "Recalled your confirmed move."
+                         MoveHistory.RELIABLE -> "This move worked in two prior sessions."
+@@ -613,7 +632,16 @@ class PlayController(private val service: PlayerService) {
+             frame.bitmap.recycle(); retry(token, "Uncertain action · ${action.reason}"); return
+         }
+-        if (review) {
+-            service.setStatus("Suggested ${action.kind} · ${action.reason}")
+-            service.offerDecision(onDiscard={if(!frame.bitmap.isRecycled)frame.bitmap.recycle()}) { if (isCurrent(token)) perform(token, game, frame, signature, key, action, source)
++        if (review || source == ButtonSignals.SOURCE) {
++            val gesture = if (action.second != null) "two fingers" else action.kind
++            service.setStatus("Suggested $gesture · ${action.reason}")
++            service.offerDecision(onDiscard={if(!frame.bitmap.isRecycled)frame.bitmap.recycle()},onSkip={
++                if (isCurrent(token)) {
++                    worker.execute {
++                        if (isCurrent(token)) trials.record(key,lastContext,action,"skipped")
++                    }
++                    service.setStatus("Skipped suggestion. Previous move unchanged.")
++                    main.postDelayed({ if (isCurrent(token)) observe(token) },350)
++                }
++            }) { if (isCurrent(token)) perform(token, game, frame, signature, key, action, source)
+                 else if (!frame.bitmap.isRecycled) frame.bitmap.recycle() }
+         } else {
+@@ -639,4 +667,5 @@ class PlayController(private val service: PlayerService) {
+                         val stable = current.windowId == frame.windowId && current.rotation == frame.rotation &&
+                             current.bounds == frame.bounds && current.bands == frame.bands && current.bands.permits(action) &&
++                            (source != ButtonSignals.SOURCE || ButtonSignals.supports(fresh,action)) &&
+                             VisionPolicy.recheck(lastContext, fresh, action) &&
+                             SceneGuard.isStable(frame.bitmap, current.bitmap, action, tolerant = true, dynamic = game.dynamic)
+@@ -668,4 +697,5 @@ class PlayController(private val service: PlayerService) {
+         val activeLabSession=labSession
+         val activeLabGoal=labGoal
++        lastRecordId = null
+         service.setStatus("Acting · ${action.kind} · ${action.reason}")
+         service.performGameAction(game.packageName, frame, action, stillAllowed = { actionAllowed(token) }) { success, message ->
+@@ -687,5 +717,6 @@ class PlayController(private val service: PlayerService) {
+                     val before = lastContext
+                     if(settings.discoverControls && game.id!="practice")trials.record(key,before,action)
+-                    val id = memory.record(game.packageName, memoryGoal(game, actionGoal), signature, action, source, key)
++                    val id = memory.record(game.packageName, memoryGoal(game, actionGoal), signature, action,
++                        if (source == ButtonSignals.SOURCE) WatchPolicy.SOURCE else source, key)
+                     val attempt=if(activeLabSession.isNotBlank())LearningLab.newId() else ""
+                     if(attempt.isNotBlank())runCatching{lab.move(attempt,activeLabSession,game.packageName,activeLabGoal,source,action,id)}
+diff --git a/app/src/main/java/app/gamelearner/agent/SceneGuard.kt b/app/src/main/java/app/gamelearner/agent/SceneGuard.kt
+index 09a1b33..ce9288f 100644
+--- a/app/src/main/java/app/gamelearner/agent/SceneGuard.kt
++++ b/app/src/main/java/app/gamelearner/agent/SceneGuard.kt
+@@ -47,4 +47,5 @@ object SceneGuard {
+             }
+         ) return false
++        if (action.second?.let { !stablePixels(before,after,width,height,it.action(),tolerant,dynamic) } == true) return false
+         val scene = difference(before, after, width, 0, 0, width, height, max(1, min(width, height) / 96))
+         val sceneMean = if (!tolerant) .020 else if (dynamic) .135 else .065
+diff --git a/app/src/main/java/app/gamelearner/agent/SessionHistory.kt b/app/src/main/java/app/gamelearner/agent/SessionHistory.kt
+index 0e23b0f..5a0c37e 100644
+--- a/app/src/main/java/app/gamelearner/agent/SessionHistory.kt
++++ b/app/src/main/java/app/gamelearner/agent/SessionHistory.kt
+@@ -84,4 +84,16 @@ internal class SceneHistory(
+     }
+
++    /** A link only breaks ties between confirmed gestures on this exact scene. */
++    fun linked(candidates: List<Recall>, key: String, order: List<Long>): Recall? {
++        for (id in order) {
++            val item = candidates.firstOrNull { it.id == id && it.source == WatchPolicy.SOURCE && it.good > 0 }
++                ?: continue
++            if (history(item.action) != MoveHistory.TAUGHT || AdaptivePolicy.rejected(item.action,candidates,key)) continue
++            val group = candidates.filter { AdaptivePolicy.sameAction(item.action,it.action) }
++            if (AdaptivePolicy.pick(group,key) != null && AdaptivePolicy.matches(item,key)) return item
++        }
++        return null
++    }
++
+     // Reorder only alternatives the current screen already authorizes.
+     fun prefer(actions: List<GameAction>): GameAction? = actions
+diff --git a/app/src/main/java/app/gamelearner/agent/SessionMonitor.kt b/app/src/main/java/app/gamelearner/agent/SessionMonitor.kt
+index e4232a9..96e0794 100644
+--- a/app/src/main/java/app/gamelearner/agent/SessionMonitor.kt
++++ b/app/src/main/java/app/gamelearner/agent/SessionMonitor.kt
+@@ -24,5 +24,18 @@ internal object SessionMonitor {
+     @Volatile var snapshot=SessionSnapshot()
+         private set
+-    @Synchronized fun reset(game:String){snapshot=SessionSnapshot(game=game)}
++    private var playFrames = 0
++    private var endMoves = 0
++    @Synchronized fun reset(game:String){snapshot=SessionSnapshot(game=game); playFrames=0; endMoves=0}
++
++    // Generic games can go directly from a result to the next board without visiting a menu.
++    @Synchronized fun observe(context: GameContext) {
++        val s = snapshot
++        if (context.loading || context.phase=="blocked") { playFrames=0; return }
++        if (context.phase != "unknown") { playFrames=0; phase(context.phase); return }
++        if (s.phase !in setOf("win","loss") || s.moves <= endMoves) return
++        val nextLevel = context.words.any { !it.fragment &&
++            Regex("""^(level|wave|stage|round) [0-9]+$""").matches(FreeMenuPolicy.normalize(it.text)) }
++        if (nextLevel || ++playFrames >= 2) { phase("play"); playFrames=0 }
++    }
+     @Synchronized fun start(){val s=snapshot;val now=SystemClock.elapsedRealtime()
+         snapshot=s.copy(running=true,began=if(s.began==0L)now else s.began+(now-s.stopped).coerceAtLeast(0),stopped=0)}
+@@ -37,4 +50,5 @@ internal object SessionMonitor {
+         val s=snapshot
+         if(phase !in setOf("win","loss","play","menu","paused") || phase==s.phase)return
++        if (phase == "win" || phase == "loss") endMoves = s.moves
+         snapshot=s.copy(phase=phase,wins=s.wins+if(phase=="win")1 else 0,losses=s.losses+if(phase=="loss")1 else 0)
+     }
+diff --git a/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
+index 059f8ad..36e572d 100644
+--- a/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
+@@ -8,5 +8,5 @@ internal data class BannerBands(val top: Int = 0, val bottom: Int = 100, val blo
+     fun allows(y: Float): Boolean = !blocked && (top == 0 || y > top + 1) &&
+         (bottom == 100 || y < bottom - 1)
+-    fun permits(action: GameAction) = !blocked && action.points.all { allows(it.y * 100f) }
++    fun permits(action: GameAction) = !blocked && action.fingers().all { f -> f.points.all { allows(it.y * 100f) } }
+     fun visible(word: ScreenWord) = !word.adSurface && allows(word.y.toFloat())
+     val masked get() = top > 0 || bottom < 100
+@@ -137,4 +137,5 @@ internal object VisionPolicy {
+     // The clean screen must still support a chosen label immediately before a touch.
+     fun recheck(before: GameContext, after: GameContext, action: GameAction): Boolean {
++        if (action.second?.let { !recheck(before,after,it.action()) } == true) return false
+         if (after.loading || after.phase == "blocked" || isAd(after.words) ||
+             DecisionGuard.blocked(after.words.map { it.text }) || DecisionGuard.riskyTarget(after.words, action)) return false
+@@ -162,9 +163,11 @@ internal object ControlRegions {
+             if (seen[start]) continue
+             val seed = rgb[start]
+-            if (PuzzleColors.saturation(seed) < .35 || maxOf(seed shr 16 and 255, seed shr 8 and 255, seed and 255) < 112) continue
++            val vivid = PuzzleColors.saturation(seed) >= .35 &&
++                maxOf(seed shr 16 and 255, seed shr 8 and 255, seed and 255) >= 112
++            val tolerance = if (vivid) 84 else 49
+             var left = width; var right = 0; var top = height; var bottom = 0
+             var at = 0; var tail = 0
+             fun add(i: Int) {
+-                if (seen[i] || PuzzleColors.distance(seed, rgb[i]) > 84) return
++                if (seen[i] || PuzzleColors.distance(seed, rgb[i]) > tolerance) return
+                 seen[i] = true
+                 queue[tail++] = i
+@@ -183,7 +186,24 @@ internal object ControlRegions {
+             val w = right - left + 1; val h = bottom - top + 1
+             if (left == 0 || right == width - 1 || top == 0 || bottom == height - 1 ||
+-                w < 4 || h < 3 || tail < 20 || tail * 100 < w * h * 56 || w.toFloat() / h !in .65f..6f) continue
++                w < 4 || h < 3 || tail < 18 || w.toFloat() / h !in .65f..6f) continue
+             val pw = percent(w, width); val ph = percent(h, height)
+-            if (pw !in 4..68 || ph !in 3..21) continue
++            if (pw !in 3..68 || ph !in 2..21) continue
++            // Check for high-contrast outlines and neutral buttons, ignoring rounded corners.
++            val solid = tail * 100 >= w*h*56
++            if (!solid || !vivid) {
++                if (w < 6 || h < 5 || pw < 5 || ph < 3 || tail < w+h) continue
++                fun edge(x: Int,y: Int) = PuzzleColors.distance(seed,rgb[y*width+x]) <= tolerance
++                fun contrast(x:Int,y:Int) = PuzzleColors.distance(seed,rgb[y*width+x]) >= 108
++                var hits = 0
++                for (j in 2..6) {
++                    val x = left+(w-1)*j/8
++                    val y = top+(h-1)*j/8
++                    if ((edge(x,top)||edge(x,top+1)) && contrast(x,top-1)) hits++
++                    if ((edge(x,bottom)||edge(x,bottom-1)) && contrast(x,bottom+1)) hits++
++                    if ((edge(left,y)||edge(left+1,y)) && contrast(left-1,y)) hits++
++                    if ((edge(right,y)||edge(right-1,y)) && contrast(right+1,y)) hits++
++                }
++                if (hits < 16) continue
++            }
+             boxes += ScreenWord("Possible control", percent(left + right + 1, width * 2),
+                 percent(top + bottom + 1, height * 2), ph, width = pw, visualHint = true)
+@@ -191,5 +211,8 @@ internal object ControlRegions {
+             if (boxes.size > 16) return emptyList()
+         }
+-        return boxes
++        // Suppress nested glyphs. Keep the enclosing button and its actual extent.
++        return boxes.filter { b -> boxes.none { outer -> outer !== b && outer.width > b.width &&
++            outer.h >= b.h && abs(outer.x-b.x)*2 + b.width <= outer.width + 1 &&
++            abs(outer.y-b.y)*2 + b.h <= outer.h + 1 } }
+     }
+ }
+diff --git a/app/src/main/java/app/gamelearner/agent/WatchBuffer.kt b/app/src/main/java/app/gamelearner/agent/WatchBuffer.kt
+new file mode 100644
+index 0000000..754b3fe
+--- /dev/null
++++ b/app/src/main/java/app/gamelearner/agent/WatchBuffer.kt
+@@ -0,0 +1,65 @@
++package app.gamelearner.agent
++
++/** Geometry only, never an AccessibilityEvent, node, label or screen image. */
++internal data class NativePress(val at: Long, val received: Long, val x: Float, val y: Float,
++    val width: Float, val height: Float, val hold: Boolean)
++
++/** Keep verified pre-press snapshots usable during OCR. A later frame can never explain an older press. */
++internal class WatchBuffer {
++    private val pending = ArrayDeque<NativePress>()
++    private val ready = ArrayDeque<WatchScreen>()
++    private var readingAt: Long? = null
++    private var lastEvent = -1L
++    private var lastUsed = -1L
++    private var burstStart = -1L
++    val waiting get() = pending.isNotEmpty()
++    var missed = 0
++        private set
++
++    fun clear() {
++        pending.clear()
++        ready.clear()
++        readingAt = null
++        lastUsed = -1L
++        burstStart = -1L
++        lastEvent = -1L
++    }
++
++    fun reading(at: Long) { readingAt = at }
++    fun offer(press: NativePress) {
++        if (press.at < lastEvent || press.received - press.at !in 0L..650L || pending.size >= 24) {
++            missed++
++            return
++        }
++        pending.addLast(press)
++        lastEvent = press.at
++    }
++    fun complete(screen: WatchScreen) {
++        readingAt = null
++        ready.addLast(screen)
++        while (ready.size > 3) ready.removeFirst()
++    }
++
++    fun drain(now: Long, accept: (WatchScreen,GameAction,Long) -> Unit) {
++        while (pending.isNotEmpty()) {
++            val next = pending.first()
++            // Wait for OCR if we have a newer image captured before this click.
++            if (readingAt?.let { it <= next.at } == true && now-next.at <= 2400) return
++            pending.removeFirst()
++            val before = ready.lastOrNull { it.readyAt <= next.at }
++            if (before == null || !before.fresh(next.at) || now-next.at !in 0..2400L ||
++                (before.readyAt == lastUsed && next.at-burstStart > 500L)) {
++                missed++
++                continue
++            }
++            val action = WatchPolicy.click(before,next.x,next.y,next.width,next.height,
++                next.hold,next.at,next.received)
++            if (action == null) { missed++; continue }
++            if (before.readyAt != lastUsed) {
++                burstStart = next.at
++                lastUsed = before.readyAt
++            }
++            accept(before,action,next.at)
++        }
++    }
++}
+diff --git a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
+index 66ac0ab..f9d5680 100644
+--- a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
++++ b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
+@@ -5,5 +5,5 @@ import kotlin.math.roundToInt
+
+ /** Only these compact examples may leave the current lesson. Never retain the game image or OCR. */
+-internal data class WatchExample(val signature: FloatArray, val key: String, val action: GameAction)
++internal data class WatchExample(val signature: FloatArray, val key: String, val action: GameAction, val follows: Boolean = false, val visual: Boolean = false)
+
+ internal data class WatchScreen(val signature: FloatArray, val key: String, val context: GameContext,
+@@ -15,11 +15,19 @@ internal class WatchLesson {
+     private val examples = ArrayList<WatchExample>()
+     val size get() = examples.size
++    val clues get() = examples.count { it.visual }
+     val full get() = size >= LIMIT
+
+-    fun add(screen: WatchScreen, action: GameAction): Boolean {
++    fun add(screen: WatchScreen, action: GameAction, follows: Boolean = false, visual: Boolean = false): Boolean {
+         if (full || !WatchPolicy.allowed(screen, action) || !VisualKey.valid(screen.key) ||
+             !ScreenFeatures.valid(screen.signature)) return false
+-        if (examples.any { it.key == screen.key && AdaptivePolicy.sameAction(it.action, action) }) return false
+-        examples.add(WatchExample(screen.signature.copyOf(), screen.key, action))
++        if (visual && !ButtonSignals.supports(screen.context,action)) return false
++        val previous = examples.indexOfFirst { it.key == screen.key && AdaptivePolicy.sameAction(it.action,action) }
++        if (previous >= 0) {
++            if (visual || !examples[previous].visual) return false
++            examples.removeAt(previous)
++            if (previous < examples.size) examples[previous] = examples[previous].copy(follows=false)
++        }
++        examples.add(WatchExample(screen.signature.copyOf(),screen.key,action,
++            !visual && follows && examples.lastOrNull()?.visual == false,visual))
+         return true
+     }
+@@ -50,5 +58,5 @@ internal object WatchPolicy {
+     fun allowed(screen: WatchScreen, action: GameAction): Boolean {
+         if (screen.context.loading || restricted(screen.context) || !screen.bands.permits(action) ||
+-            action.durationMs !in 80L..1200L || action.points.any { it.x !in .02f.. .98f || it.y !in .02f.. .98f })
++            !action.validGesture() || action.points.any { it.x !in .02f.. .98f || it.y !in .02f.. .98f })
+             return false
+         val shape = when (action.kind) {
+@@ -100,5 +108,5 @@ internal object WatchPolicy {
+         for (r in memories) {
+             val move = r.action
+-            if (r.source != SOURCE || r.good == 0 || !VisualKey.valid(r.visualKey) ||
++            if (move.extended || r.source != SOURCE || r.good == 0 || !VisualKey.valid(r.visualKey) ||
+                 move.kind !in setOf("tap", "hold", "swipe") || move.points.isEmpty() ||
+                 vetoes.any { AdaptivePolicy.sameAction(it.action, move) }) continue
+diff --git a/app/src/main/java/app/gamelearner/agent/WatchSession.kt b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
+index b501170..c5aa16f 100644
+--- a/app/src/main/java/app/gamelearner/agent/WatchSession.kt
++++ b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
+@@ -37,5 +37,5 @@ internal class WatchSession(
+     private var saving = false
+     val pending: Int get() = lesson.size
+-    val hasUnsavedWork get() = pending > 0 || saving || busy
++    val hasUnsavedWork get() = pending > 0 || saving || busy || buffer.waiting
+     fun interrupt() = freeze("Watching paused")
+     private var frozen = false
+@@ -43,7 +43,13 @@ internal class WatchSession(
+     private var busy = false
+     private var generation = 0L
++    private val buffer = WatchBuffer()
++    private val signals = ButtonSignals()
++    private var lastAccepted = -1L
++    private var scanning = false
++    private var retries = 0
++    private var nextGesture: Pair<WatchScreen,GameAction>? = null
+     private var screen: WatchScreen? = null
+     private var pressedScreen: WatchScreen? = null
+-    private val refresh = Runnable { if (active() && !busy) capture(null, null) }
++    private val refresh = Runnable { if (active() && !busy && !scanning) capture(null, null) }
+     private val guard = object : Runnable {
+         override fun run() {
+@@ -73,8 +79,13 @@ internal class WatchSession(
+     private fun current(token: Long) = active() && generation == token
+     private fun sameWindow() = service.watchWindow(game.packageName) == window
+-    private fun status(text: String) = panel.update(guided, frozen, busy, lesson.size, text, saving)
++    private fun status(text: String) = panel.update(guided, frozen, busy || buffer.waiting, lesson.size, text, saving, lesson.clues)
+
+     private fun retire() {
+         generation++
++        buffer.clear()
++        signals.clear()
++        lastAccepted = -1L
++        nextGesture = null
++        scanning = false
+         main.removeCallbacks(refresh)
+         screen = null
+@@ -103,5 +114,5 @@ internal class WatchSession(
+
+     private fun finish(save: Boolean, message: String) {
+-        if (closed || saving || save && (busy || lesson.size == 0)) return
++        if (closed || saving || save && (busy || buffer.waiting || lesson.size == 0)) return
+         if (!save) { close(message); return }
+         // Keep the examples until SQLite has committed. A failed save is retryable.
+@@ -117,5 +128,5 @@ internal class WatchSession(
+                 saving = false
+                 if (count == null) status("Save failed. Retry Save or discard.")
+-                else close("Saved $count examples. Press Play to use them.")
++                else close("Saved $count entries. Visual clues require approval.")
+             }
+         }
+@@ -164,6 +175,5 @@ internal class WatchSession(
+         if (!hold && event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
+         if (!sameWindow()) { freeze("Game left"); return }
+-        val before = screen ?: return
+-        val move = runCatching {
++        val press = runCatching {
+             val node = event.source ?: return@runCatching null
+             if (node.windowId != window.id || node.packageName?.toString() != game.packageName ||
+@@ -175,25 +185,41 @@ internal class WatchSession(
+             val now = SystemClock.elapsedRealtime()
+             val at = now - (SystemClock.uptimeMillis() - event.eventTime)
+-            WatchPolicy.click(before, (r.exactCenterX() - b.left) / b.width(),
++            NativePress(at,now,(r.exactCenterX() - b.left) / b.width(),
+                 (r.exactCenterY() - b.top) / b.height(), r.width().toFloat() / b.width(),
+-                r.height().toFloat() / b.height(), hold, at, now)
++                r.height().toFloat() / b.height(),hold)
+         }.getOrNull()
+-        retire()
+-        if (move != null) remember(before, move)
+-        else {
+-            status("Click unclear. Try Guided for drawn controls.")
+-            schedule(180)
++        signals.clear()
++        if (press != null) {
++            buffer.offer(press)
++            drainPresses()
++            if (buffer.waiting) status("Matching recent button presses…")
++        } else {
++            lastAccepted = -1L
++            status("No button details. Use Guided for drawn controls.")
++        }
++        if (active() && !scanning) schedule(0)
++    }
++
++    private fun drainPresses() {
++        val prior = buffer.missed
++        buffer.drain(SystemClock.elapsedRealtime()) { before,action,at ->
++            if (active()) remember(before,action,at)
++        }
++        if (buffer.missed > prior && active()) {
++            lastAccepted = -1L
++            status("Skipped unclear clicks. Try Guided.")
+         }
+     }
+
+-    private fun remember(before: WatchScreen, move: GameAction) {
+-        val added = lesson.add(before, move)
++    private fun remember(before: WatchScreen, move: GameAction, at: Long = SystemClock.elapsedRealtime()) {
++        val added = lesson.add(before,move,lastAccepted >= 0 && at-lastAccepted in 0L..8000L)
++        lastAccepted = if (added) at else -1L
+         if (lesson.full) { freeze("Lesson full"); return }
+-        status(if (added) "Learned ${move.kind} · checking next screen" else "Repeated example · checking next screen")
+-        schedule(180)
++        val kind = if (move.second == null) move.kind else "two fingers"
++        status(if (added) "Learned $kind · checking next screen" else "Repeated example · checking next screen")
+     }
+
+     private fun undoLast() {
+-        if (!closed && !busy && lesson.undo()) status("Last example removed. Game unchanged.")
++        if (!closed && !busy && !saving && lesson.undo()) { lastAccepted = -1L; status("Last example removed. Game unchanged.") }
+     }
+
+@@ -211,6 +237,6 @@ internal class WatchSession(
+         val before = pressedScreen
+         pressedScreen = null
+-        if (move == null) { status("Use one finger for up to 1.2 seconds."); return }
+-        if (before == null || !before.fresh(SystemClock.elapsedRealtime())) {
++        if (move == null) { status("Use up to two fingers for 4 seconds."); return }
++        if (before == null || !before.fresh(maxOf(before.readyAt,SystemClock.elapsedRealtime() - move.totalMs))) {
+             status("Wait for Ready before moving.")
+             return
+@@ -220,8 +246,10 @@ internal class WatchSession(
+             return
+         }
+-        retire()
++        main.removeCallbacks(refresh)
+         busy = true
++        screen = null
+         status("Checking your move…")
+-        capture(before, move)
++        // Serialize with the background scan. Never race two screenshot requests.
++        if (scanning) nextGesture = before to move else capture(before,move)
+     }
+
+@@ -241,7 +269,25 @@ internal class WatchSession(
+         protection()?.let { freeze(it); return }
+         val token = generation
++        scanning = true
+         service.capture(game.packageName, allowed = { current(token) && sameWindow() }) captureResult@{ result ->
+             if (!current(token)) { result.getOrNull()?.bitmap?.recycle(); return@captureResult }
+-            val frame = result.getOrElse { freeze("Game capture unavailable"); return@captureResult }
++            val frame = result.getOrElse { error ->
++                scanning = false
++                val msg = error.message.orEmpty()
++                if ((msg.startsWith("Android screenshot error") || msg.startsWith("Blank game screenshot")) &&
++                    ++retries <= 2 && sameWindow()) {
++                    busy = false
++                    screen = null
++                    pressedScreen = null
++                    nextGesture = null
++                    buffer.clear()
++                    signals.clear()
++                    lastAccepted = -1L
++                    status("Refreshing view. Wait for Ready.")
++                    schedule(600)
++                } else freeze("Game capture unavailable")
++                return@captureResult
++            }
++            retries = 0
+             if (!window.matches(frame)) {
+                 frame.bitmap.recycle()
+@@ -250,4 +296,5 @@ internal class WatchSession(
+             }
+             val readyAt = SystemClock.elapsedRealtime()
++            if (!guided) buffer.reading(readyAt)
+             worker.execute {
+                 val observation = runCatching {
+@@ -260,4 +307,5 @@ internal class WatchSession(
+                     try {
+                         if (!current(token)) return@post
++                        scanning = false
+                         if (observation == null) { freeze("Could not read game"); return@post }
+                         if (!sameWindow()) { freeze("Game changed"); return@post }
+@@ -268,8 +316,16 @@ internal class WatchSession(
+                         if (observation.context.loading || !observation.fresh(SystemClock.elapsedRealtime())) {
+                             busy = false
++                            buffer.clear()
++                            signals.clear()
++                            lastAccepted = -1L
++                            nextGesture = null
+                             screen = null
+                             pressedScreen = null
+                             status("Waiting for a fresh game screen")
+                             schedule(550)
++                        } else if (nextGesture != null) {
++                            val pair = checkNotNull(nextGesture)
++                            nextGesture = null
++                            capture(pair.first,pair.second)
+                         } else if (before != null && move != null) {
+                             if (!WatchPolicy.stable(before, observation, move, game.dynamic) || panel.overlaps(move)) {
+@@ -286,8 +342,20 @@ internal class WatchSession(
+                             status(when {
+                                 guided -> "Ready · lift to send one move"
+-                                lesson.size == 0 -> "Play now. No clicks? Guided sends on lift."
++                                observation.context.words.none { it.nativeClickable } -> "Drawn controls? Tap Guided to learn."
++                                lesson.size == 0 -> "Play now. No clicks? Try Guided."
+                                 else -> "Watching your button presses"
+                             })
+-                            schedule(750)
++                            if (!guided) {
++                                buffer.complete(observation)
++                                drainPresses()
++                                if (active() && !guided) signals.observe(observation)?.let { (frame,tap) ->
++                                    if (lesson.add(frame,tap,visual=true)) {
++                                        lastAccepted = -1L
++                                        status("Visual clue. Play will ask first.")
++                                        if (lesson.full) freeze("Lesson full")
++                                    }
++                                }
++                            }
++                            schedule(if (guided) 440 else 175)
+                         }
+                     } finally { if (!handedOff && !frame.bitmap.isRecycled) frame.bitmap.recycle() }
+@@ -305,5 +373,5 @@ internal class WatchSession(
+         status("Sending your ${move.kind}…")
+         service.performGameAction(game.packageName, frame, move, stillAllowed = {
+-            current(token) && guided && busy && sameWindow() && !panel.overlaps(move)
++            current(token) && guided && busy && protection() == null && sameWindow() && !panel.overlaps(move)
+         }) { ok, message ->
+             if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
+@@ -314,5 +382,5 @@ internal class WatchSession(
+             }
+             busy = false
+-            if (ok) remember(observation, move)
++            if (ok) { remember(observation, move); schedule(70) }
+             else {
+                 status("Move skipped · ${message.take(36)}")
+diff --git a/app/src/main/java/app/gamelearner/agent/YarnVision.kt b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
+index 54e8b1a..f44ad25 100644
+--- a/app/src/main/java/app/gamelearner/agent/YarnVision.kt
++++ b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
+@@ -36,5 +36,5 @@ internal class ScreenReader : AutoCloseable {
+         val labels = VisionPolicy.merge(frame.labels, ocr, frame.bands)
+         if (VisionPolicy.isAd(labels)) return GameContext(labels, emptyList(), false, false, "blocked")
+-        val scale = 192.0 / maxOf(bitmap.width, bitmap.height)
++        val scale = (if (careful || labels.none { it.nativeClickable }) 256.0 else 192.0) / maxOf(bitmap.width, bitmap.height)
+         val w = (bitmap.width * scale).roundToInt().coerceAtLeast(16)
+         val h = (bitmap.height * scale).roundToInt().coerceAtLeast(16)
+@@ -62,8 +62,14 @@ internal class ScreenReader : AutoCloseable {
+                 1.7f,0f,0f,0f,-80f, 0f,1.7f,0f,0f,-80f, 0f,0f,1.7f,0f,-80f, 0f,0f,0f,1f,0f)))
+             val paint = android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(matrix) }
+-            Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also {
+-                android.graphics.Canvas(it).drawBitmap(bitmap, 0f, 0f, paint)
++            // Give small glyphs more pixels on the contrast pass, within a fixed memory budget.
++            val longEdge = maxOf(bitmap.width, bitmap.height)
++            val zoom = minOf(1.6f,1920f/longEdge).coerceAtLeast(1f)
++            Bitmap.createBitmap((bitmap.width*zoom).roundToInt(), (bitmap.height*zoom).roundToInt(), Bitmap.Config.ARGB_8888).also {
++                paint.isFilterBitmap = true
++                android.graphics.Canvas(it).apply { scale(zoom,zoom); drawBitmap(bitmap, 0f, 0f, paint) }
+             }
+         }
++        val inputWidth = input.width
++        val inputHeight = input.height
+         val task = try { reader.process(InputImage.fromBitmap(input, 0)) }
+             catch(error: Exception){ input.recycle();throw error }
+@@ -72,8 +78,8 @@ internal class ScreenReader : AutoCloseable {
+         fun word(text: String, rect: android.graphics.Rect?, fragment: Boolean): ScreenWord? {
+             if (rect == null) return null
+-            return ScreenWord(text.take(150), (100f * rect.centerX() / bitmap.width).roundToInt(),
+-                (100f * rect.centerY() / bitmap.height).roundToInt(),
+-                (100f * rect.height() / bitmap.height).roundToInt().coerceAtLeast(1), fragment = fragment,
+-                width = (100f * rect.width() / bitmap.width).roundToInt().coerceAtLeast(1))
++            return ScreenWord(text.take(150), (100f * rect.centerX() / inputWidth).roundToInt(),
++                (100f * rect.centerY() / inputHeight).roundToInt(),
++                (100f * rect.height() / inputHeight).roundToInt().coerceAtLeast(1), fragment = fragment,
++                width = (100f * rect.width() / inputWidth).roundToInt().coerceAtLeast(1))
+         }
+         val lines = result.textBlocks.flatMap { it.lines }
+diff --git a/app/src/main/java/app/gamelearner/ui/ControlMap.kt b/app/src/main/java/app/gamelearner/ui/ControlMap.kt
+index f70aadc..a695510 100644
+--- a/app/src/main/java/app/gamelearner/ui/ControlMap.kt
++++ b/app/src/main/java/app/gamelearner/ui/ControlMap.kt
+@@ -45,4 +45,6 @@ internal class ControlMap(context: Context) : View(context) {
+         fun y(p: TouchPoint) = bounds.top + p.y*h
+         fun mark(item: ControlPoint, selected: Boolean) {
++            if (item.second.isNotEmpty()) mark(item.copy(kind=if (item.second.size > 1) "swipe" else "hold",
++                points=item.second,second=emptyList()),selected)
+             val points = item.points
+             val p = points.first()
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 0282958..8ef5dff 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -1,5 +1,6 @@
+ <resources>
+     <string name="app_name">GameLearner</string>
+-    <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Watch me observes game button clicks while you play. Guided mode receives and forwards the moves you draw. Saved examples and screenshot processing stay on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
++    <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Watch me observes game clicks and visual changes on buttons while you play. Guided mode receives and forwards the moves you draw. Saved examples and screenshot processing stay on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
++    <string name="lesson_signals">Linked steps %1$d  ·  Visual clues to review %2$d</string>
+     <string name="map_example">%1$d / %2$d  ·  %3$s  ·  %4$s  ·  %5$d ms\n%6$s</string>
+     <string name="session_title">%1$s  ·  %2$s\n%3$s</string>
+@@ -12,6 +13,6 @@
+     </plurals>
+     <plurals name="watch_header">
+-        <item quantity="one">%1$s · %2$d move · tap or drag\n%3$s</item>
+-        <item quantity="other">%1$s · %2$d moves · tap or drag\n%3$s</item>
++        <item quantity="one">%1$s · %2$d entry · tap or drag\n%3$s</item>
++        <item quantity="other">%1$s · %2$d entries · tap or drag\n%3$s</item>
+     </plurals>
+     <string name="watch_save">Save %1$d</string>
+@@ -22,5 +23,5 @@
+     <string name="watch_close">Close</string>
+     <string name="watch_discard">Discard</string>
+-    <string name="watch_surface">Guided game input. One finger at a time.</string>
++    <string name="watch_surface">Guided game input. Up to two fingers for four seconds. Lift to send.</string>
+     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+         <item name="android:fontFamily">sans</item>
+diff --git a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
+index 8dc0106..5629f40 100644
+--- a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
++++ b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
+@@ -214,4 +214,110 @@ class ConsoleUiTest {
+     }
+
++    @Test fun preciseDemoReplacesAiAndNeighboringButtonsRemainDistinct() {
++        ExperienceStore(app).use { db ->
++            val id = db.record(target,goal,signature,tap,"ai",key)
++            val precise = tap.copy(points=listOf(TouchPoint(.315f,.671f)),durationMs=190)
++            val adjacent = tap.copy(points=listOf(TouchPoint(.332f,.671f)))
++            db.saveLesson(target,goal,listOf(WatchExample(signature,key,precise),
++                WatchExample(signature,key,adjacent,follows=true)))
++            assertEquals(precise,db.nearest(target,goal,signature).single { it.id==id }.action)
++            assertEquals(2,db.stats(target).watched)
++            assertEquals(1,db.nextMoves(target,goal,id).size)
++            assertTrue(db.nextMoves(target,"Different",id).isEmpty())
++            db.feedback(db.nextMoves(target,goal,id).single(),false)
++            assertTrue(db.nextMoves(target,goal,id).isEmpty())
++            assertEquals(0,db.linkCount(target,goal))
++        }
++    }
++
++    @Test fun unverifiedClueNeedsAPositiveDemonstration() {
++        ExperienceStore(app).use { db ->
++            val clue = WatchExample(signature,key,tap,visual=true)
++            db.saveLesson(target,goal,listOf(clue))
++            assertEquals(1,db.clueCount(target,goal))
++            assertTrue(db.confirmedControls(target,goal).isEmpty())
++            assertEquals(0,db.stats(target).watched)
++            val text = db.exportJson(target)
++            db.delete(target)
++            db.restoreJson(target,text)
++            assertEquals(1,db.clueCount(target,goal))
++            db.saveLesson(target,goal,listOf(clue.copy(visual=false)))
++            assertEquals(0,db.clueCount(target,goal))
++            assertEquals(1,db.stats(target).watched)
++        }
++    }
++
++    @Test fun twoFingerMemoryAndLinksSurviveReimportAndPartialFileRollsBack() {
++        val next = GameAction("hold",tap.points,2100,1.0,
++            second=FingerStroke(listOf(TouchPoint(.72f,.54f),TouchPoint(.7f,.44f)),210,1310))
++        val key2 = VisualKey.encode(IntArray(1024){0x88ff44})
++        ExperienceStore(app).use { db ->
++            db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap),
++                WatchExample(signature,key2,next,follows=true)))
++            val buffer = java.io.StringWriter()
++            db.writeBackup(target,buffer)
++            val backup = buffer.toString()
++            db.delete(target)
++            assertEquals(0,db.linkCount(target,goal))
++            db.record(target,"Other goal",signature,tap,"ai",key)
++            assertTrue(runCatching { db.readBackup(target,backup.dropLast(1).reader()) }.isFailure)
++            assertEquals(1,db.count(target))
++            repeat(2) { assertEquals(2,db.readBackup(target,backup.reader())) }
++            assertEquals(3,db.count(target))
++            val rows = db.nearest(target,goal,signature)
++            val first = rows.single { it.action==tap }
++            val second = rows.single { it.action==next }
++            assertEquals(listOf(second.id),db.nextMoves(target,goal,first.id))
++            assertEquals(next.second!!.points,db.confirmedControls(target,goal).single { it.second.isNotEmpty() }.second)
++        }
++    }
++
++    @Test fun upgradeRetains25DataAndReadsLegacyBackup() {
++        val backup = ExperienceStore(app).use { db ->
++            db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap)))
++            val legacy = org.json.JSONObject(db.exportJson(target)).apply {
++                put("version",2)
++                remove("links")
++            }.toString()
++            with(db.writableDatabase) {
++                execSQL("DROP TRIGGER remove_watch_links")
++                execSQL("DROP TABLE watch_next")
++                execSQL("DROP INDEX restore_lookup")
++                version = 2
++            }
++            legacy
++        }
++        ExperienceStore(app).use { db ->
++            assertEquals(1,db.stats(target).watched)
++            assertEquals(0,db.linkCount(target,goal))
++            db.delete(target)
++            assertEquals(1,db.restoreJson(target,backup))
++            assertEquals(1,db.stats(target).watched)
++        }
++    }
++
++    @Test fun streamsOverTenThousandEntriesAndTwentyFourMiB() {
++        val file = File.createTempFile("large-memory",".json",app.cacheDir)
++        try {
++            file.bufferedWriter().use { out ->
++                out.write("""{"format":"game-learner-experience","game":"$target","version":3,"descriptor":"rgb-grid8-hist16-aspect-v1","experiences":[""")
++                for (id in 1..10001) {
++                    if (id>1) out.write(",")
++                    out.write("""{"id":$id,"visual_key":"$key"}""")
++                }
++                out.write("""],"links":[]}""")
++            }
++            assertTrue(file.length() > 24L*1024*1024)
++            var count = 0
++            file.bufferedReader().use { input ->
++                MemoryBackup.read(input,target,{ obj ->
++                    assertEquals(++count,obj.getInt("id"))
++                    assertEquals(key,obj.getString("visual_key"))
++                },{ fail("no links expected") })
++            }
++            assertEquals(10001,count)
++        } finally { file.delete() }
++    }
++
+     @Test fun failedBatchRollsBackAndRetryCommitsOnce() {
+         ExperienceStore(app).use { db ->
+diff --git a/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt b/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt
+new file mode 100644
+index 0000000..a6960b9
+--- /dev/null
++++ b/app/src/test/java/app/gamelearner/agent/WatchVisionTest.kt
+@@ -0,0 +1,158 @@
++package app.gamelearner.agent
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class WatchVisionTest {
++    private val jump = ScreenWord("Jump",30,70,6,nativeClickable=true,width=16)
++    private val fire = jump.copy(text="Fire",x=70)
++    private val key = VisualKey.encode(IntArray(1024))
++    private val frame = WatchScreen(FloatArray(ScreenFeatures.SIZE){.5f}, key,
++        ContextPolicy.inspect(listOf(jump,fire)),BannerBands(),1000,1100)
++    private val tap = GameAction("tap",listOf(TouchPoint(.3f,.7f)),120,1.0)
++    private fun press(t:Long, x:Float=.3f) = NativePress(t,t+10,x,.7f,.16f,.06f,false)
++
++    @Test fun keepsBothPressesDuringOcrAndAssociatesEachWithThePriorScreen() {
++        val buffer = WatchBuffer()
++        buffer.reading(1100)
++        buffer.offer(press(1150))
++        buffer.offer(press(1290,.7f))
++        buffer.drain(1400) { _,_,_ -> fail("unverified frame") }
++        assertTrue(buffer.waiting)
++        buffer.complete(frame)
++        val positions = mutableListOf<Float>()
++        buffer.drain(1900) { screen,move,_ -> assertSame(frame,screen); positions.add(move.points.single().x) }
++        assertEquals(listOf(.3f,.7f),positions)
++        assertEquals(0,buffer.missed)
++        assertFalse(buffer.waiting)
++        buffer.offer(press(1950))
++        buffer.drain(1960) { _,_,_ -> fail("stale burst") }
++        assertEquals(1,buffer.missed)
++    }
++
++    @Test fun neverUsesAFrameFromAfterAPressOrAcrossSessions() {
++        val buffer = WatchBuffer()
++        buffer.offer(press(1040))
++        buffer.complete(frame)
++        buffer.drain(1200) { _,_,_ -> fail("post click frame") }
++        buffer.clear()
++        buffer.offer(press(1250))
++        buffer.drain(1300) { _,_,_ -> fail("previous session") }
++        buffer.complete(frame)
++        buffer.offer(press(1550))
++        buffer.drain(4200) { _,_,_ -> fail("expired event") }
++        assertEquals(3,buffer.missed)
++    }
++
++    @Test fun preservesTwoOverlappingFingersAndTheirTimingWithoutExpandingModelAuthority() {
++        val input = GuidedInput(1080,2080,12)
++        val p = TouchPoint(.3f,.7f)
++        val q = TouchPoint(.8f,.5f)
++        assertTrue(input.down(43,1000))
++        assertTrue(input.point(43,1000,p))
++        assertTrue(input.down(7,1450))
++        assertFalse(input.down(8,1460))
++        assertTrue(input.point(7,1450,q))
++        assertTrue(input.point(43,3000,p))
++        assertTrue(input.lift(43,3000))
++        assertTrue(input.point(7,5000,q.copy(y=.83f)))
++        assertTrue(input.lift(7,5000))
++        val move = requireNotNull(input.finish())
++        assertEquals("hold",move.kind)
++        assertEquals(2000L,move.durationMs)
++        assertEquals(450L,move.second?.delayMs)
++        assertEquals(4000L,move.totalMs)
++        assertEquals(move,GameAction.fromMemory(move.toJson()))
++        assertTrue(runCatching { GameAction.parse(move.toJson()) }.isFailure)
++        assertTrue(runCatching { GameAction.parse(move.copy(second=null).toJson()) }.isFailure)
++        assertFalse(input.active)
++        assertTrue(WatchPolicy.allowed(frame,move))
++        assertFalse(WatchPolicy.allowed(frame.copy(bands=BannerBands(bottom=80)),move))
++        assertTrue(DecisionGuard.riskyTarget(listOf(ScreenWord("Shop",80,65,6,width=12)),move))
++        assertFalse(move.copy(durationMs=4001).validGesture())
++        assertFalse(move.copy(second=move.second!!.copy(delayMs=2300)).validGesture())
++    }
++
++    @Test fun shopShortcutKeepsGameplayAvailableButIsNeverATarget() {
++        val shop = ScreenWord("Shop",90,10,6,width=10)
++        fun scene(vararg words:ScreenWord) = frame.copy(context=ContextPolicy.inspect(listOf(jump)+words))
++        assertTrue(WatchPolicy.allowed(scene(shop),tap))
++        assertFalse(WatchPolicy.allowed(scene(shop),tap.copy(points=listOf(TouchPoint(.90f,.1f)))))
++        assertFalse(WatchPolicy.allowed(scene(shop.copy(x=50,y=40)),tap))
++        for (text in listOf("Buy coins","Watch ad","Confirm purchase","Sponsored","Sign in","USD 1.99")) {
++            assertFalse(text,WatchPolicy.allowed(scene(shop,ScreenWord(text,50,30,5)),tap))
++        }
++    }
++
++    @Test fun detectsNeutralFilledAndOutlinedButtonsWithoutCountingTheirInteriors() {
++        val pixels = IntArray(10000) { 0x101010 }
++        for (y in 60..69) for (x in 20..37) pixels[y*100+x]=0x999999
++        for (y in 60..69) for (x in 60..77)
++            if (x==60 || x==77 || y==60 || y==69) pixels[y*100+x]=0xffffff
++        val buttons = ControlRegions.find(pixels,100,100)
++        assertEquals(2,buttons.size)
++        assertTrue(buttons.all { it.visualHint && it.width==18 && it.y==65 })
++    }
++
++    @Test fun needsTwoIsolatedPulsesAndRealDemonstrationReplacesVisualClue() {
++        val words = listOf(ScreenWord("Possible control",50,70,8,width=12,visualHint=true))
++        val context = ContextPolicy.inspect(words)
++        val changed = VisualKey.encode(IntArray(1024) { if (it%32 in 14..18 && it/32 in 20..24) 0xffffff else 0 })
++        fun observation(i:Int) = frame.copy(context=context,key=if(i%2==0) key else changed,
++            capturedAt=1000L+i*550,readyAt=1100L+i*550)
++        val signals = ButtonSignals()
++        for (i in 0..3) assertNull(signals.observe(observation(i)))
++        val (before,action) = requireNotNull(signals.observe(observation(4)))
++        val lesson = WatchLesson()
++        assertTrue(lesson.add(before,action,visual=true))
++        assertEquals(1,lesson.clues)
++        assertTrue(lesson.add(before,action))
++        assertEquals(0,lesson.clues)
++        assertEquals(1,lesson.size)
++        assertFalse(ButtonSignals.supports(ContextPolicy.inspect(words+ScreenWord("Sponsored",50,50,6)),action))
++        assertFalse(ButtonSignals.supports(frame.context,action))
++    }
++
++    @Test fun countsNewWinOnlyAfterEvidenceOfGameplay() {
++        SessionMonitor.reset("Test game")
++        try {
++            val win = frame.context.copy(phase="win")
++            repeat(3) { SessionMonitor.observe(win) }
++            assertEquals(1,SessionMonitor.snapshot.wins)
++            SessionMonitor.move(true)
++            SessionMonitor.observe(frame.context)
++            SessionMonitor.observe(win)
++            assertEquals(1,SessionMonitor.snapshot.wins)
++            SessionMonitor.observe(ContextPolicy.inspect(listOf(ScreenWord("Level 2",50,20,5))))
++            SessionMonitor.observe(win)
++            assertEquals(2,SessionMonitor.snapshot.wins)
++            SessionMonitor.move(false)
++            repeat(2) { SessionMonitor.observe(frame.context) }
++            repeat(3) { SessionMonitor.observe(win) }
++            assertEquals(3,SessionMonitor.snapshot.wins)
++        } finally { SessionMonitor.reset("") }
++    }
++
++    @Test fun skippingASuggestionDoesNotVetoThePreviousMove() {
++        val trials = ContextTrials()
++        val next = tap.copy(points=listOf(TouchPoint(.7f,.7f)))
++        trials.record(key,frame.context,tap,"progress")
++        trials.record(key,frame.context,next,"skipped")
++        assertTrue(trials.skipped(key,frame.context,next))
++        assertFalse(trials.skipped(key,frame.context,tap))
++        assertFalse(trials.avoided(key,frame.context,tap))
++        trials.reset()
++        assertFalse(trials.skipped(key,frame.context,next))
++    }
++
++    @Test fun linkRequiresConfirmedEligibleSceneAndHonorsCorrections() {
++        val a = Recall(1L,tap,1.0,3,0,WatchPolicy.SOURCE,"unknown",visualKey=key)
++        val b = a.copy(id=2L,action=tap.copy(points=listOf(TouchPoint(.7f,.7f))),good=1)
++        val list = listOf(a,b)
++        val history = SessionHistory().onScreen(list,key)
++        assertEquals(b,history.linked(list,key,listOf(2L)))
++        assertNull(history.linked(list,VisualKey.encode(IntArray(1024){0xffffff}),listOf(2L)))
++        assertNull(history.linked(list+b.copy(id=3L,bad=1),key,listOf(2L)))
++        assertNull(history.linked(listOf(a,b.copy(source=ButtonSignals.SOURCE)),key,listOf(2L)))
++    }
++}
