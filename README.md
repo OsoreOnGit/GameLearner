@@ -12,7 +12,7 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 
 - Careful mode continues to use the on-device spool scanner without a vision model. Play checks split conveyor counters, looks more closely at small numbers and can recognize a nearly cleared board. One confirmed empty rack slot can accommodate an independent spool. The solver checks color and number again before dispatch. The status explains which information or space is missing.
 - A missed press gives a different visible move priority. Play can retry once on a freshly checked screen. A skipped suggestion, explicit correction or loss is not a missed press. A timed session can rescan without treating ordinary waits as errors.
-- Play can follow explicit swipe directions, use supported named buttons and recognize a free retry even when the game-over heading is unclear. A score increase at a consistent position can supply evidence of progress. A later defeat no longer penalizes the last four successful spools.
+- Play can follow explicit swipe directions, use supported named buttons and recognize a free retry even when the game-over heading is unclear. A score increase at a consistent position can supply evidence of progress when the same gameplay button is visible at the executed target on both frames. A named spool tutorial limits the solver to the requested color. A later defeat no longer penalizes the last four successful spools.
 - No random tapping. A full belt, unresolved linked spools, unrelated apps, ads and purchases remain off limits. Unidentified targets can still require a model or a demonstration. Visual clues and transferred control suggestions still require review.
 
 ## Changes in 2.6

@@ -125,7 +125,7 @@ index 92bca05..8481a45 100644
      }
  }
 diff --git a/app/src/main/java/app/gamelearner/agent/PlayController.kt b/app/src/main/java/app/gamelearner/agent/PlayController.kt
-index 4a1bec5..1172477 100644
+index 4a1bec5..3857e1d 100644
 --- a/app/src/main/java/app/gamelearner/agent/PlayController.kt
 +++ b/app/src/main/java/app/gamelearner/agent/PlayController.kt
 @@ -53,5 +53,4 @@ class PlayController(private val service: PlayerService) {
@@ -165,9 +165,19 @@ index 4a1bec5..1172477 100644
 -                val yarnGame = game.packageName == "com.combo.yarnflow" && requestedGoal == game.defaultGoal
                  val restricted = menuPhase == "blocked" || DecisionGuard.blocked(words.map { it.text })
                  if (restricted || context.loading) {
-@@ -341,12 +342,22 @@ class PlayController(private val service: PlayerService) {
+@@ -319,5 +320,5 @@ class PlayController(private val service: PlayerService) {
+                 val dynamic = game.dynamic
+                 if (previous != null && game.id != "practice" && previous.source != "yarn") {
+-                    VisionPolicy.outcome(previous.before, context)?.let { resolve(it) }
++                    VisionPolicy.outcome(previous.before, context, previous.action)?.let { resolve(it) }
+                 }
+                 if (!yarnGame && activeWinCap > 0 && SessionMonitor.snapshot.wins-initialWins >= activeWinCap) {
+@@ -340,13 +341,24 @@ class PlayController(private val service: PlayerService) {
+                 val stalled=trials.observe(key,context)
                  if(discoveryEnabled && context.tutorial)runCatching{tutorialMemory.observe(game.packageName,context)}
-                 val tutorial = discoveryEnabled && context.tutorial
+-                val tutorial = discoveryEnabled && context.tutorial
++                val spoolColor=if (yarnGame && discoveryEnabled) YarnPolicy.requestedColor(context) else null
++                val tutorial = discoveryEnabled && context.tutorial && spoolColor==null
 +                fun revisit(a: GameAction): Boolean = discoveryEnabled && retryScan && stalled>=1 &&
 +                    (yarnGame && !tutorial || a.stateSummary.startsWith("CTX|")) &&
 +                    !trials.tried(key,context,a) && PlayRecovery.missedOnly(memories,key,a)
@@ -191,21 +201,21 @@ index 4a1bec5..1172477 100644
 +                        ?: prior.prefer(contextMoves.filterNot(::rejectedMove))
                  val taught = if (tutorial && safeContext == null && !trials.exhausted(key, context))
                      ContextPolicy.taughtTutorial(context, memories, prior, key, ::rejectedMove) else null
-@@ -357,5 +368,5 @@ class PlayController(private val service: PlayerService) {
+@@ -357,5 +369,5 @@ class PlayController(private val service: PlayerService) {
                      prior.linked(eligible,key,memory.nextMoves(game.packageName,memoryGoal(game,requestedGoal),previous.id))
                      else null
 -                val known = linked ?: if (eligible.isEmpty() || discoveryEnabled && stalled >= 2) null
 +                val known = linked ?: if (eligible.isEmpty() || discoveryEnabled && stalled >= 2 && modelReady) null
                      else prior.recall(eligible,key,stepNumber,settings.exploreStrategies && learningEnabled)
                  val clue = if (known == null && !yarnGame && !tutorial && menuPhase=="unknown") memories.firstOrNull {
-@@ -365,5 +376,5 @@ class PlayController(private val service: PlayerService) {
+@@ -365,5 +377,5 @@ class PlayController(private val service: PlayerService) {
                  val repeated = if (known == null && clue == null && !yarnGame && game.id != "practice" &&
                      !tutorial && menuPhase=="unknown" && safeContext==null &&
 -                    (review || !settings.hasGameModel(game.packageName))) {
 +                    (review || !modelReady)) {
                      memory.repeatedControl(game.packageName,memoryGoal(game,requestedGoal),signature[0],context,::rejectedMove)
                  } else null
-@@ -380,5 +391,7 @@ class PlayController(private val service: PlayerService) {
+@@ -380,5 +392,7 @@ class PlayController(private val service: PlayerService) {
                      source = "practice"
                      if (previous != null && changed) resolve("progress")
 -                } else if (safeContext!=null && (context.tutorial || menuMove==null && menuPhase!="unknown" || !yarnGame && known==null && requestedGoal==game.defaultGoal)) {
@@ -214,7 +224,7 @@ index 4a1bec5..1172477 100644
 +                        setOf("start","play","start level","play level","retry","try again","restart level","play again","resume","resume game")))) {
                      action=safeContext
                      source=if(context.tutorial)"tutorial" else "discovery"
-@@ -388,4 +401,7 @@ class PlayController(private val service: PlayerService) {
+@@ -388,4 +402,7 @@ class PlayController(private val service: PlayerService) {
                      action = taught
                      source = "tutorial"
 +                } else if (fallback != null && (tutorial || yarnGame && menuPhase=="unknown")) {
@@ -222,7 +232,7 @@ index 4a1bec5..1172477 100644
 +                    source=if (tutorial) "tutorial" else "discovery"
                  } else if (tutorial && trials.exhausted(key, context)) {
                      action = GameAction("wait", durationMs = 1400, confidence = 1.0,
-@@ -397,7 +413,7 @@ class PlayController(private val service: PlayerService) {
+@@ -397,7 +414,7 @@ class PlayController(private val service: PlayerService) {
                      val observed = if (menuPhase != "unknown") YarnState(menuPhase,-1,-1,emptyList(),emptyList()) else {
                          // A stalled native board must be reassessed, not cached indefinitely.
 -                        val forceVision=discoveryEnabled && stalled>=2 && stalled%3==2 && settings.hasGameModel(game.packageName) &&
@@ -232,7 +242,7 @@ index 4a1bec5..1172477 100644
 +                        yarnScanner.observe(frame,words,key,settings.pace,forceVision,modelReady,retryScan){
                              if(!settings.hasGameModel(game.packageName)) YarnState("unknown",-1,-1,emptyList(),emptyList())
                              else{
-@@ -413,22 +429,10 @@ class PlayController(private val service: PlayerService) {
+@@ -413,22 +430,10 @@ class PlayController(private val service: PlayerService) {
                      val oldMeta = previous?.action?.let { YarnMeta.parse(it.stateSummary) }
                      if (previous != null && oldMeta != null) {
 -                        val outcome = YarnPolicy.outcome(oldMeta, observed,
@@ -261,7 +271,7 @@ index 4a1bec5..1172477 100644
 +                        if (outcome!=null) resolve(outcome)
                      } else if (previous != null && previous.action.stateSummary.startsWith("MENU5|")) {
                          if(changed && observed.phase=="play")resolve("progress")
-@@ -447,22 +451,26 @@ class PlayController(private val service: PlayerService) {
+@@ -447,22 +452,28 @@ class PlayController(private val service: PlayerService) {
                          action = menu
                          source = "menu"
 -                        if (observed.phase in setOf("loss","win","menu")) yarnEpisode.clear()
@@ -285,16 +295,18 @@ index 4a1bec5..1172477 100644
                                  else -> semantic
                              }
                          }
-+                        val fresh=observed.moves.filterNot { retryable(spoolTap(it)) }
++                        val fitting = observed.moves.filter { spoolColor==null || it.color==spoolColor }
++                        val fresh=fitting.filterNot { retryable(spoolTap(it)) }
 +                        val selected = YarnPolicy.choose(observed.copy(moves=fresh),::rankSpool)
-+                            ?: if (fresh.size<observed.moves.size) YarnPolicy.choose(observed,::rankSpool) else null
++                            ?: if (fresh.size<fitting.size) YarnPolicy.choose(observed.copy(moves=fitting),::rankSpool) else null
                          if (selected == null) {
                              action = GameAction("wait", durationMs=1500, confidence=1.0,
 -                                reason="Yarn: no confirmed safe spool (rack ${observed.freeRack}, belt ${observed.freeBelt}, candidates ${observed.moves.size})")
-+                                reason=YarnPolicy.waitingFor(observed))
++                                reason=if (spoolColor!=null && fitting.isEmpty()) "Looking for the requested $spoolColor spool"
++                                else YarnPolicy.waitingFor(observed.copy(moves=fitting)))
                          } else {
                              val meta=YarnMeta(observed.fingerprint,selected.id,selected.feature(observed.freeRack),
-@@ -481,4 +489,8 @@ class PlayController(private val service: PlayerService) {
+@@ -481,4 +492,8 @@ class PlayController(private val service: PlayerService) {
                      SessionMonitor.phase(menuPhase)
                      if(previous!=null)resolve(if(menuPhase=="win")"progress" else if(menuPhase=="loss")"failure" else "unknown")
 +                } else if (fallback!=null && known==null && clue==null && repeated==null &&
@@ -303,7 +315,7 @@ index 4a1bec5..1172477 100644
 +                    source="discovery"
                  } else if (clue != null) {
                      action = clue.action
-@@ -487,4 +499,11 @@ class PlayController(private val service: PlayerService) {
+@@ -487,4 +502,11 @@ class PlayController(private val service: PlayerService) {
                      action = repeated
                      source = RepeatedControls.SOURCE
 +                } else if (!modelReady && known==null && discoveryEnabled) {
@@ -315,7 +327,7 @@ index 4a1bec5..1172477 100644
 +                    source="discovery"
                  } else if (known != null && ((!needAudit && prior.history(known.action) != MoveHistory.RECHECK) ||
                      !settings.hasGameModel(game.packageName))) {
-@@ -536,9 +555,11 @@ class PlayController(private val service: PlayerService) {
+@@ -536,9 +558,11 @@ class PlayController(private val service: PlayerService) {
                          // A confirmed tutorial control is an alternative to model uncertainty or repeated guesses.
                          if(!allowed){
 -                            if(gesture)trials.record(key,context,action,"rejected")
@@ -328,7 +340,7 @@ index 4a1bec5..1172477 100644
 +                                action=fallback;source="discovery"
                              }else if(action.kind!="done" || requestedGoal==game.defaultGoal){
                                  action=GameAction("wait",durationMs=900,confidence=1.0,
-@@ -559,5 +580,8 @@ class PlayController(private val service: PlayerService) {
+@@ -559,5 +583,8 @@ class PlayController(private val service: PlayerService) {
                  val sensitive = game.id!="practice" && DecisionGuard.riskyTarget(words,action)
                  val rejected = action.kind in setOf("tap","hold","swipe") && rejectedMove(action)
 -                if(rejected && discoveryEnabled)trials.record(key,context,action,"rejected")
@@ -338,7 +350,7 @@ index 4a1bec5..1172477 100644
 +                if (retrying) action=action.copy(reason="Retry once · "+action.reason)
                  handedOff = true
                  main.post {
-@@ -573,5 +597,8 @@ class PlayController(private val service: PlayerService) {
+@@ -573,5 +600,8 @@ class PlayController(private val service: PlayerService) {
                              main.postDelayed({if(isCurrent(token))observe(token)},900)
                          }else retry(token, "Avoiding a previously failed move")
 -                    } else consider(token, game, frame, signature, key, action, source)
@@ -348,7 +360,7 @@ index 4a1bec5..1172477 100644
 +                    }
                  }
              } catch (error: Throwable) {
-@@ -626,11 +653,12 @@ class PlayController(private val service: PlayerService) {
+@@ -626,11 +656,12 @@ class PlayController(private val service: PlayerService) {
          if (action.kind == "wait") {
              frame.bitmap.recycle()
 -            if (sessionLimit == Long.MAX_VALUE && source in setOf("yarn","model","tutorial","discovery")) {
@@ -365,7 +377,7 @@ index 4a1bec5..1172477 100644
 +                main.postDelayed({ if (isCurrent(token)) observe(token) },delay)
              } else retry(token, "Waiting · ${action.reason}", action.durationMs)
              return
-@@ -672,7 +700,9 @@ class PlayController(private val service: PlayerService) {
+@@ -672,7 +703,9 @@ class PlayController(private val service: PlayerService) {
                      try {
                          if (!isCurrent(token)) { current.bitmap.recycle(); return@execute }
 -                        val fresh = if (game.id == "practice") lastContext else screenReader.read(current, settings.pace == 2)
@@ -499,10 +511,10 @@ index 9812142..8c1bb49 100644
          "sprint","aim","reload","crouch","slide","brake","accelerate","boost","move","rotate","defend")
 
 diff --git a/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
-index 36e572d..96e7cf6 100644
+index 36e572d..a965cd1 100644
 --- a/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
 +++ b/app/src/main/java/app/gamelearner/agent/VisionPolicy.kt
-@@ -115,4 +115,9 @@ internal object VisionPolicy {
+@@ -115,6 +115,11 @@ internal object VisionPolicy {
      }.distinct().singleOrNull()
 
 +    private val scoreLabel = Regex("""^score[ :]+([0-9]{1,9})$""", RegexOption.IGNORE_CASE)
@@ -511,21 +523,29 @@ index 36e572d..96e7cf6 100644
 +        .distinct().singleOrNull()
 +
      /** Never infer progress from animation or a newly visible button alone. */
-     fun outcome(before: GameContext, after: GameContext): String? {
-@@ -124,4 +129,8 @@ internal object VisionPolicy {
+-    fun outcome(before: GameContext, after: GameContext): String? {
++    fun outcome(before: GameContext, after: GameContext, action: GameAction? = null): String? {
+         if (after.loading || before.loading || before.phase == "blocked" || after.phase == "blocked" ||
+             DecisionGuard.blocked(after.words.map { it.text }) || isAd(after.words)) return "unknown"
+@@ -124,4 +129,13 @@ internal object VisionPolicy {
          }
          if (before.phase != "unknown" || after.phase != "unknown") return null
 +        val oldScore = score(before)
 +        val newScore = score(after)
-+        if (oldScore != null && newScore != null && abs(oldScore.first-newScore.first)<=2 &&
-+            abs(oldScore.second-newScore.second)<=2 && newScore.third>oldScore.third) return "progress"
++        if (action!=null && oldScore != null && newScore != null && abs(oldScore.first-newScore.first)<=2 &&
++            abs(oldScore.second-newScore.second)<=2 && newScore.third>oldScore.third) {
++            // A timer or a passive score can advance without input. Require a
++            // recognized gameplay button at the executed target on both frames.
++            val button = RepeatedControls.identity(before,action)
++            if (button!=null && button==RepeatedControls.identity(after,action)) return "progress"
++        }
          val a = counter(before) ?: return null
          val b = counter(after) ?: return null
 diff --git a/app/src/main/java/app/gamelearner/agent/YarnFastScanner.kt b/app/src/main/java/app/gamelearner/agent/YarnFastScanner.kt
-index 47c05be..5ad1c1e 100644
+index 47c05be..53dfb45 100644
 --- a/app/src/main/java/app/gamelearner/agent/YarnFastScanner.kt
 +++ b/app/src/main/java/app/gamelearner/agent/YarnFastScanner.kt
-@@ -68,13 +68,36 @@ internal object YarnFastScanner {
+@@ -68,13 +68,37 @@ internal object YarnFastScanner {
          return false
      }
 -    fun observe(b: Bitmap,words: List<ScreenWord>): YarnState? {
@@ -567,18 +587,19 @@ index 47c05be..5ad1c1e 100644
 +    fun observe(b: Bitmap,words: List<ScreenWord>, detailed: Boolean = false): YarnState? {
 +        if(b.width.toDouble()/b.height !in .38.. .62) return null
 +        val context = ContextPolicy.inspect(words)
-+        if (context.phase != "unknown" || context.loading || context.tutorial || WatchPolicy.restricted(context)) return null
++        if (context.phase != "unknown" || context.loading || WatchPolicy.restricted(context) ||
++            context.tutorial && YarnPolicy.requestedColor(context)==null) return null
 +        val belt=beltReading(words) ?: return null
          val y=belt.first.y
          if((0..5).count{PuzzleColors.classify(sample(b,belt.first.x+it-2.5,y+1.3)) in setOf("blue","cyan")}<2)return null
-@@ -82,5 +105,5 @@ internal object YarnFastScanner {
+@@ -82,5 +106,5 @@ internal object YarnFastScanner {
          val box=listOf(17,(y-39).coerceAtLeast(8),83,y-7)
          val board=grid(b,box)?:return null
 -        if(board.colorful()<200)return null
 +        if(board.colorful() < (if (detailed) 8 else 72))return null
          val rackY=y+8.8
          val frontY=y+17.3
-@@ -96,17 +119,24 @@ internal object YarnFastScanner {
+@@ -96,17 +120,24 @@ internal object YarnFastScanner {
              for(x in xs){
                  val w=number(x,yy)?:continue
 -                val cap=w.text.toIntOrNull()?:continue
@@ -608,7 +629,7 @@ index 47c05be..5ad1c1e 100644
 +        return YarnState("play",free,belt.second,box,moves.distinctBy { it.id },board.key(),note)
      }
  }
-@@ -119,11 +149,12 @@ internal class YarnScanner {
+@@ -119,11 +150,12 @@ internal class YarnScanner {
      fun clear(){cacheKey="";cached=null;cachedAt=0}
      fun observe(frame: GameFrame,words: List<ScreenWord>,key: String,pace: Int,
 -                forceModel: Boolean = false, modelRead: ()->YarnState): YarnState {
@@ -628,7 +649,7 @@ index 47c05be..5ad1c1e 100644
 +            return local
          val wordKey=words.map{"${it.text}@${it.x},${it.y}"}.sorted().joinToString(";").hashCode()
          val k="$key:$wordKey"
-@@ -132,14 +163,42 @@ internal class YarnScanner {
+@@ -132,14 +164,42 @@ internal class YarnScanner {
          if(!forceModel && previous!=null && cacheKey==k && now-cachedAt<6500){
              SessionMonitor.cacheHit()
 -            return previous
@@ -678,7 +699,7 @@ index 47c05be..5ad1c1e 100644
      }
  }
 diff --git a/app/src/main/java/app/gamelearner/agent/YarnPolicy.kt b/app/src/main/java/app/gamelearner/agent/YarnPolicy.kt
-index f0d8159..ff4ff09 100644
+index f0d8159..43a30ca 100644
 --- a/app/src/main/java/app/gamelearner/agent/YarnPolicy.kt
 +++ b/app/src/main/java/app/gamelearner/agent/YarnPolicy.kt
 @@ -11,5 +11,6 @@ internal data class YarnMove(val x: Int, val y: Int, val color: String, val capa
@@ -689,9 +710,19 @@ index f0d8159..ff4ff09 100644
 +    val scanNote: String = "") {
      val fingerprint: String get() = (listOf(phase, freeRack.toString(), freeBelt.toString()) +
          board.map { (it / 3).toString() } + moves.sortedBy { it.id }.map { it.id + "_" + (it.reachable / 5) })
-@@ -43,14 +44,29 @@ internal data class YarnMeta(val state: String, val move: String, val feature: S
+@@ -43,14 +44,39 @@ internal data class YarnMeta(val state: String, val move: String, val feature: S
  /** Deterministic move ranking. The model describes candidates; it does not select the tap. */
  internal object YarnPolicy {
++    private val spoolCue = Regex("""^(?:please |now )?(?:tap|touch|press|select|choose|click) (?:on )?(?:(?:the|a|an) )?([a-z]+) (?:yarn )?(?:spool|bobbin)(?: to (?:start|play|continue))?$""")
++
++    // An explicit color is a constraint, not permission to try other colors.
++    fun requestedColor(context: GameContext): String? {
++        if (!context.tutorial || context.loading || context.phase!="unknown" || WatchPolicy.restricted(context)) return null
++        val cue=context.cues.singleOrNull() ?: return null
++        val color=spoolCue.matchEntire(cue)?.groupValues?.get(1) ?: return null
++        return color.takeIf { it in PuzzleColors.chromatic }
++    }
++
 +    fun launchable(s: YarnState, m: YarnMove): Boolean {
 +        if (s.phase != "play" || s.freeRack !in 0..12 || s.freeBelt !in 1..12 ||
 +            m.x !in 3..96 || m.y !in 3..94 || m.capacity !in 1..999 || m.reachable <= 0 ||
@@ -729,7 +760,7 @@ index f0d8159..ff4ff09 100644
              .filter { (_, e) -> e.humanBad == 0L && !(e.exactBad >= 2 && e.exactBad > e.exactGood) }
              .maxByOrNull { (m, e) ->
 diff --git a/app/src/main/java/app/gamelearner/agent/YarnVision.kt b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
-index f44ad25..44e5b72 100644
+index f44ad25..f8e0c73 100644
 --- a/app/src/main/java/app/gamelearner/agent/YarnVision.kt
 +++ b/app/src/main/java/app/gamelearner/agent/YarnVision.kt
 @@ -29,10 +29,24 @@ internal class ScreenReader : AutoCloseable {
@@ -767,7 +798,7 @@ index f44ad25..44e5b72 100644
 +        A small corner Shop shortcut beside an active puzzle is off limits but does not block the board.
          For play, give free empty rack slots r, free conveyor places b, board bounding rectangle
          box=[left,top,right,bottom] in integer percentages of image width/height, and every
-@@ -170,4 +185,15 @@ internal object YarnVision {
+@@ -170,4 +185,18 @@ internal object YarnVision {
      private fun colorOf(pixel: Int): String = PuzzleColors.classify(pixel)
 
 +    fun stillVisible(frame: GameFrame, context: GameContext, action: GameAction): Boolean {
@@ -775,7 +806,10 @@ index f44ad25..44e5b72 100644
 +        val p = action.points.singleOrNull() ?: return false
 +        val x = (100*p.x).roundToInt()
 +        val y = (100*p.y).roundToInt()
-+        if (YarnFastScanner.beltReading(context.words)?.second == 0) return false
++        val required = meta.move.substringAfterLast('_').toIntOrNull() ?: return false
++        val available = YarnFastScanner.beltReading(context.words)?.second
++        if (required !in 1..3 || available!=null && available<required) return false
++        if (context.tutorial && YarnPolicy.requestedColor(context)!=meta.color) return false
 +        if (context.words.any { w -> abs(w.x-x)<=3 && abs(w.y-y)<=3 &&
 +            (w.text.trim()=="?" || w.text.trim().toIntOrNull()?.let { it!=meta.capacity }==true) }) return false
 +        return colorNear(frame.bitmap,x,y,meta.color)
@@ -785,10 +819,10 @@ index f44ad25..44e5b72 100644
          var hits = 0; var total = 0
 diff --git a/app/src/test/java/app/gamelearner/agent/ActivePlayTest.kt b/app/src/test/java/app/gamelearner/agent/ActivePlayTest.kt
 new file mode 100644
-index 0000000..3dbd8db
+index 0000000..262408f
 --- /dev/null
 +++ b/app/src/test/java/app/gamelearner/agent/ActivePlayTest.kt
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,172 @@
 +package app.gamelearner.agent
 +
 +import org.junit.Assert.*
@@ -879,13 +913,27 @@ index 0000000..3dbd8db
 +    @Test fun scoreIncreaseRequiresOneConsistentLabel() {
 +        fun score(n:String,x:Int=14)=ScreenWord(n,x,10,4)
 +        fun c(vararg w:ScreenWord) = ContextPolicy.inspect(w.toList())
-+        val old=c(score("Score 35"))
-+        assertEquals("progress",VisionPolicy.outcome(old,c(score("Score: 40"))))
++        val old=c(score("Score 35"),jump)
++        val next=c(score("Score: 40"),jump)
++        val tap=moves.first()
++        assertEquals("progress",VisionPolicy.outcome(old,next,tap))
++        assertNull(VisionPolicy.outcome(old,next))
++        assertNull(VisionPolicy.outcome(old,next,moves.last()))
++        assertNull(VisionPolicy.outcome(old,c(score("Score: 40")),tap))
 +        assertNull(VisionPolicy.outcome(old,c(score("Score 34"))))
 +        assertNull(VisionPolicy.outcome(old,c(score("Coins 40"))))
 +        assertNull(VisionPolicy.outcome(old,c(score("Score 40",80))))
 +        assertNull(VisionPolicy.outcome(old,c(score("Score 40"),score("Score 44",52))))
 +        assertEquals("unknown",VisionPolicy.outcome(old,c(score("Score 40"),score("Loading"))))
++    }
++
++    @Test fun namedSpoolTutorialCannotSelectAnUnrelatedColorOrGuessATarget() {
++        fun color(cue:String) = YarnPolicy.requestedColor(ContextPolicy.inspect(listOf(ScreenWord(cue,50,32,6))))
++        assertEquals("blue",color("Tap the blue yarn spool"))
++        assertEquals("red",color("Select a red bobbin to continue"))
++        assertNull(color("Tap the highlighted spool"))
++        assertNull(color("Tap a blue spool or a red spool"))
++        assertNull(color("Tap the blue Shop"))
 +    }
 +
 +    @Test fun previouslyUnansweredMovesRemainDistinctFromExplicitCorrections() {
@@ -949,10 +997,10 @@ index 0000000..3dbd8db
 +}
 diff --git a/app/src/test/java/app/gamelearner/agent/SpoolScanTest.kt b/app/src/test/java/app/gamelearner/agent/SpoolScanTest.kt
 new file mode 100644
-index 0000000..83bf5ed
+index 0000000..f04b1b9
 --- /dev/null
 +++ b/app/src/test/java/app/gamelearner/agent/SpoolScanTest.kt
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,110 @@
 +package app.gamelearner.agent
 +
 +import android.graphics.Bitmap
@@ -1006,6 +1054,12 @@ index 0000000..83bf5ed
 +                pick.capacity,state.freeRack,100,state.board)
 +            val move=GameAction("tap",listOf(TouchPoint(.50f,.72f)),120,.90,stateSummary=meta.encode())
 +            assertTrue(YarnVision.stillVisible(f,ContextPolicy.inspect(labels),move))
++            val red=ContextPolicy.inspect(labels+ScreenWord("Tap the red spool",50,32,4))
++            val blue=ContextPolicy.inspect(labels+ScreenWord("Tap the blue spool",50,32,4))
++            assertTrue(YarnVision.stillVisible(f,red,move))
++            assertFalse(YarnVision.stillVisible(f,blue,move))
++            val pair=move.copy(stateSummary=meta.copy(move=pick.copy(linked=2).id).encode())
++            assertFalse(YarnVision.stillVisible(f,ContextPolicy.inspect(listOf(bobbin,belt.copy(text="1/4"))),pair))
 +            assertFalse(YarnVision.stillVisible(f,ContextPolicy.inspect(listOf(bobbin.copy(text="12"),belt)),move))
 +            assertFalse(YarnVision.stillVisible(f,ContextPolicy.inspect(listOf(bobbin,belt.copy(text="0/4"))),move))
 +        } finally { f.bitmap.recycle() }
