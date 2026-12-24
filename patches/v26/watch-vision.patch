@@ -2211,3 +2211,16 @@ index 0000000..2e1e03e
 +        assertNull(history.linked(listOf(a,b.copy(source=ButtonSignals.SOURCE)),key,listOf(2L)))
 +    }
 +}
+diff --git a/settings.gradle.kts b/settings.gradle.kts
+index b3afe80..4d4ce39 100644
+--- a/settings.gradle.kts
++++ b/settings.gradle.kts
+@@ -10,4 +10,8 @@ dependencyResolutionManagement {
+     repositories {
+         google()
++        // Use the same Central mirror as the runtime SDK download for this large test fixture.
++        maven("https://maven-central.storage-download.googleapis.com/maven2") {
++            content { includeModule("org.robolectric", "nativeruntime-dist-compat") }
++        }
+         mavenCentral()
+     }
