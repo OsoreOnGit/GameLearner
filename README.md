@@ -9,7 +9,7 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 - **Learning** shows totals for the game and a map of up to 80 recently added, confirmed controls for the current goal. Browse the examples using **Previous** and **Next**. Tap **All** to see the whole group. Portrait and landscape have separate maps. Dot positions are relative to the game window. No screenshot is needed.
 - **Settings** manages Android access, model downloads, play preferences, reduced motion and diagnostics. A model is optional for Watch. Use **Practice → Tools → Tap test** to check touch delivery. Leaving the Practice screen stops its session.
 
-Watch now retains a failed save for retry while the service is running. A saved demonstration that matches a prior AI move updates the existing example and keeps its feedback. The app checks battery, temperature and session time again before sending a reviewed move.
+Watch now retains a failed save for retry while the service is running. A saved demonstration that matches a prior AI move updates the existing example and keeps its feedback. Restored backups retain confirmed Watch examples and negative corrections. The floating panel accepts taps again after leaving Guided. The app checks battery, temperature and session time again before sending a reviewed move.
 
 ## Learn from a play session
 

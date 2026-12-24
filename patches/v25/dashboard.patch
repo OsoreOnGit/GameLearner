@@ -32,7 +32,7 @@ index feca76d..2b828e9 100644
      testImplementation("junit:junit:4.13.2")
      testImplementation("org.json:json:20240303")
 diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
-index af9a059..02688e9 100644
+index af9a059..1882d25 100644
 --- a/app/src/main/java/app/gamelearner/MainActivity.kt
 +++ b/app/src/main/java/app/gamelearner/MainActivity.kt
 @@ -18,11 +18,16 @@ import android.view.Gravity
@@ -98,7 +98,7 @@ index af9a059..02688e9 100644
 +    private lateinit var stopButton: Button
 +    private lateinit var paceLabel: TextView
 +    private lateinit var limitsLabel: TextView
-+    private lateinit var compactSwitch: Switch
++    private lateinit var compactSwitch: android.widget.CompoundButton
 +    private val paceChoices = ArrayList<TextView>()
 +    private val paceNames = listOf("Balanced", "Fast", "Careful")
 +    private var mapped = emptyList<ControlPoint>()
@@ -144,7 +144,7 @@ index af9a059..02688e9 100644
 +        }
      }
 
-@@ -84,161 +124,401 @@ class MainActivity : Activity() {
+@@ -84,161 +124,403 @@ class MainActivity : Activity() {
          library = GameLibrary(this)
          profiles = library.profiles()
 -        if (!installed(settings.gamePackage)) {
@@ -328,6 +328,10 @@ index af9a059..02688e9 100644
 -        minHeight = dp(51); setPadding(dp(14), dp(8), dp(14), dp(8))
 -        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) }
 -        setOnClickListener { onClick() }
+-    }
+-    private fun toggle(label: String, checked: Boolean, change: (Boolean) -> Unit): Switch = Switch(this).apply {
+-        text = label; textSize = 14f; setTextColor(Color.WHITE); isChecked = checked
+-        setPadding(0, dp(13), 0, dp(13)); minimumHeight = dp(52)
 +            text = value
 +            textSize = size
 +            setTextColor(color)
@@ -384,10 +388,8 @@ index af9a059..02688e9 100644
 +        actions.addView(first, weight().apply { marginEnd = dp(5) })
 +        actions.addView(second, weight().apply { marginStart = dp(5) })
 +        parent.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-     }
-     private fun toggle(label: String, checked: Boolean, change: (Boolean) -> Unit): Switch = Switch(this).apply {
--        text = label; textSize = 14f; setTextColor(Color.WHITE); isChecked = checked
--        setPadding(0, dp(13), 0, dp(13)); minimumHeight = dp(52)
++    }
++    private fun toggle(label: String, checked: Boolean, change: (Boolean) -> Unit): android.widget.CompoundButton = Switch(this).apply {
 +        text = label
 +        textSize = 14f
 +        setTextColor(Ink.paper)
@@ -500,9 +502,10 @@ index af9a059..02688e9 100644
 +        sessionValues = metrics(sessionCard, "Moves", "Recalled", "Wins")
 +        track = OutcomeTrack(this)
 +        sessionCard.addView(track, LinearLayout.LayoutParams(-1,dp(7)).apply { topMargin = dp(5) })
-+        statusText = note("")
++        statusText = note("").apply { tag = "session-results" }
 +        sessionCard.addView(statusText)
 +        stopButton = button("Stop session",symbol=Symbol.STOP) { PlayerService.instance?.stopPlaying(); refresh() }
++        stopButton.tag = "stop-session"
 +        sessionCard.addView(stopButton)
 +
 +        pageView(0,heading("Quick tools"),21)
@@ -587,7 +590,7 @@ index af9a059..02688e9 100644
 +        summary.addView(memoryGame)
 +        memoryNumbers = column()
 +        summary.addView(memoryNumbers)
-+        memoryValues = metrics(memoryNumbers,"States","Watched","Positive")
++        memoryValues = metrics(memoryNumbers,"Saved","Watched","Positive")
 +        memoryText = note("")
 +        summary.addView(memoryText)
 +        summary.addView(button("Open Learning Lab",true,Symbol.CHART) { showLearningLab() })
@@ -596,7 +599,7 @@ index af9a059..02688e9 100644
 +        mapCard.addView(mapSummary)
 +        map = ControlMap(this).apply { tag = "control-map" }
 +        mapCard.addView(map,LinearLayout.LayoutParams(-1,dp(240)))
-+        mapDetail = note("")
++        mapDetail = note("").apply { tag = "map-detail" }
 +        mapCard.addView(mapDetail)
 +        mapNav = row()
 +        fun mapButton(label: String, step: Int) {
@@ -610,7 +613,8 @@ index af9a059..02688e9 100644
 +                    drawMap()
                  }
              }
-+            mapNav.addView(b,weight(if (step == 0) .7f else 1f).apply { if (mapNav.childCount>0) marginStart=dp(6) })
++            b.tag = "map-$step"
++            mapNav.addView(b,weight(if (step == 0) .7f else 1f).apply { if (step != -1) marginStart=dp(6) })
          }
 -
 -        val controls = section("02  Enable game controls", "Android asks you to enable screen reading and touch control. The floating Stop button ends a session.",3)
@@ -669,7 +673,7 @@ index af9a059..02688e9 100644
 +                    "Watch can observe game clicks. Guided mode forwards your gestures after you lift. Gameplay images are processed on this phone and are not uploaded. " +
                      "Enable GameLearner controls in Android Settings, then return here. " +
                      "You can turn the service off in Settings at any time."
-@@ -247,15 +527,16 @@ class MainActivity : Activity() {
+@@ -247,15 +529,16 @@ class MainActivity : Activity() {
              }.setNegativeButton("Cancel", null).show()
          }
 -        controls.addView(enableButton)
@@ -690,7 +694,7 @@ index af9a059..02688e9 100644
 +                    "Results depend on the game and device."
              ).setPositiveButton("Download") { _, _ ->
                  if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-@@ -267,8 +548,8 @@ class MainActivity : Activity() {
+@@ -267,8 +550,8 @@ class MainActivity : Activity() {
          }
          model.addView(downloadButton)
 -        model.addView(button("Download faster SmolVLM2 · 363 MB") {
@@ -701,7 +705,7 @@ index af9a059..02688e9 100644
 +                "SmolVLM2 is smaller. It may respond faster but may make weaker game decisions. " +
                      "The downloaded Gemma model is not deleted. You can import or select it again later."
              ).setPositiveButton("Download") { _, _ ->
-@@ -279,5 +560,6 @@ class MainActivity : Activity() {
+@@ -279,5 +562,6 @@ class MainActivity : Activity() {
                  refresh()
              }.setNegativeButton("Cancel", null).show()
 -        })
@@ -709,20 +713,20 @@ index af9a059..02688e9 100644
 +        model.addView(smallDownload)
          cancelDownloadButton = button("Cancel download") { ModelDownloadService.cancel(this) }
          model.addView(cancelDownloadButton)
-@@ -288,4 +570,5 @@ class MainActivity : Activity() {
+@@ -288,4 +572,5 @@ class MainActivity : Activity() {
              if (installedModels.isEmpty()) { toast("No catalog model is downloaded yet."); return@button }
              AlertDialog.Builder(this).setTitle("Choose local model").setItems(installedModels.map { it.displayName }.toTypedArray()) { _, index ->
 +                if (protectLesson()) return@setItems
                  PlayerService.instance?.stopPlaying()
                  val spec = installedModels[index]
-@@ -295,5 +578,5 @@ class MainActivity : Activity() {
+@@ -295,5 +580,5 @@ class MainActivity : Activity() {
              }.show()
          })
 -        model.addView(button("Import an image + text .litertlm model") {
 +        model.addView(button("Import a .litertlm vision model") {
              if (importing || ModelDownloadService.active) { toast("Finish or cancel the current transfer first."); return@button }
              startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-@@ -309,115 +592,36 @@ class MainActivity : Activity() {
+@@ -309,115 +594,36 @@ class MainActivity : Activity() {
              settings.unpinModel(selected().packageName);refresh()
          })
 -        model.addView(toggle("Reduce motion",settings.reduceMotion){settings.reduceMotion=it;refresh()})
@@ -860,7 +864,7 @@ index af9a059..02688e9 100644
 +        rebuildSelection()
      }
 
-@@ -429,29 +633,148 @@ class MainActivity : Activity() {
+@@ -429,29 +635,148 @@ class MainActivity : Activity() {
          val moves=number("Maximum moves (0 = unlimited)",settings.moveTarget)
          val wins=number("Recognized wins (0 = unlimited)",settings.winTarget)
 -        val battery=number("Pause below battery % (5–40)",settings.batteryFloor)
@@ -1027,14 +1031,14 @@ index af9a059..02688e9 100644
 +
      private fun editGame(){
          val p=selected()
-@@ -460,5 +783,5 @@ class MainActivity : Activity() {
+@@ -460,5 +785,5 @@ class MainActivity : Activity() {
          AlertDialog.Builder(this).setTitle(p.title).setMessage("Removing a profile does not delete its saved learning memory.")
              .setPositiveButton("Edit profile"){_,_->if(item!=null)configureGame(item,p) else toast("Game is not installed.")}
 -            .setNeutralButton("Remove"){_,_->PlayerService.instance?.stopPlaying();library.remove(p.packageName);selectProfile(profiles.first().packageName)}
 +            .setNeutralButton("Remove"){_,_->if (protectLesson()) return@setNeutralButton; PlayerService.instance?.stopPlaying();library.remove(p.packageName);selectProfile(profiles.first().packageName)}
              .setNegativeButton("Cancel",null).show()
      }
-@@ -470,5 +793,6 @@ class MainActivity : Activity() {
+@@ -470,5 +795,6 @@ class MainActivity : Activity() {
          val notes=EditText(this).apply{hint="Optional rules, controls or strategy notes";setText(existing?.guidance?.substringAfter("Game notes: ","")?:"");minLines=2;maxLines=5}
          body.addView(notes)
 -        AlertDialog.Builder(this).setTitle(item.title).setView(body).setPositiveButton("Enroll game"){_,_->
@@ -1042,14 +1046,14 @@ index af9a059..02688e9 100644
 +            if (protectLesson()) return@setPositiveButton
              runCatching{library.enroll(item,dynamic.isChecked,notes.text.toString())}.onSuccess{p->PlayerService.instance?.stopPlaying();selectProfile(p.packageName)}.onFailure{toast(it.message?:"Could not enroll game")}
          }.setNegativeButton("Cancel",null).show()
-@@ -520,5 +844,5 @@ class MainActivity : Activity() {
+@@ -520,5 +846,5 @@ class MainActivity : Activity() {
      private fun restoreMemory(uri:Uri){
          val pkg=restoreGame
 -        if(pkg.isBlank())return
 +        if (pkg.isBlank() || protectLesson()) return
          PlayerService.instance?.stopPlaying()
          restoringMemory=true
-@@ -551,49 +875,156 @@ class MainActivity : Activity() {
+@@ -551,49 +877,158 @@ class MainActivity : Activity() {
          if (::goalInput.isInitialized && ::settings.isInitialized) settings.goal = goalInput.text.toString()
      }
 -    private fun begin(play: Boolean, watch: Boolean = false) {
@@ -1067,22 +1071,21 @@ index af9a059..02688e9 100644
          val game = selected()
 -        if (!installed(game.packageName)) { toast("This version is not installed. Choose the matching game/publisher."); return }
 +        if (!installed(game.packageName)) { addGame(); return }
-         val service = PlayerService.instance
--        if (service == null) { toast("Enable game controls in step 02 first."); return }
--        if (play && !settings.hasGameModel(game.packageName)) {
--            toast("No local model yet. Only previously learned matching moves can be reused.")
++        val service = PlayerService.instance
 +        if (service == null) { enableButton.performClick(); return }
 +        if (mode == LaunchMode.PLAY && !settings.hasGameModel(game.packageName)) {
 +            toast("No local model. Play can reuse learned moves on matching screens.")
-         }
--        service.begin(game, settings.goal, play, watch)
++        }
 +        service.begin(game, settings.goal, mode)
-     }
++    }
 +
 +    private fun practice() {
 +        if (protectLesson()) return
 +        saveGoal()
-+        val service = PlayerService.instance
+         val service = PlayerService.instance
+-        if (service == null) { toast("Enable game controls in step 02 first."); return }
+-        if (play && !settings.hasGameModel(game.packageName)) {
+-            toast("No local model yet. Only previously learned matching moves can be reused.")
 +        if (service == null) { enableButton.performClick(); return }
 +        service.begin(PRACTICE, PRACTICE.defaultGoal, LaunchMode.PLAY)
 +    }
@@ -1137,10 +1140,11 @@ index af9a059..02688e9 100644
 +            fun coords(p: app.gamelearner.agent.TouchPoint) = "${(p.x*100).roundToInt()}%, ${(p.y*100).roundToInt()}%"
 +            val target = if (active.points.size > 1) " → " + coords(active.points.last()) else ""
 +            val source = if (active.watched) "Watch" else "Confirmed"
-+            mapDetail.text = "${mapIndex+1} / ${mapped.size}  ·  $source  ·  ${active.kind}  ·  ${active.duration} ms\n" +
-+                coords(active.points.first()) + target
-+        }
-+    }
++            mapDetail.text = getString(R.string.map_example,mapIndex+1,mapped.size,source,
++                active.kind,active.duration,coords(active.points.first()) + target)
+         }
+-        service.begin(game, settings.goal, play, watch)
+     }
 +
      private fun refresh() {
 -        if (!::statusText.isInitialized) return
@@ -1152,14 +1156,15 @@ index af9a059..02688e9 100644
 +        val service = PlayerService.instance
 +        val hasSession = service?.inSession == true
 +        val snap = SessionMonitor.snapshot
-+        sessionCard.visibility = if (tab == 0 && (snap.game.isNotBlank() || hasSession)) View.VISIBLE else View.GONE
-+        if (sessionCard.visibility == View.VISIBLE) {
++        val showSession = tab == 0 && (snap.game.isNotBlank() || hasSession)
++        sessionCard.visibility = if (showSession) View.VISIBLE else View.GONE
++        if (showSession) {
 +            val state = when { snap.running -> "Playing"; hasSession -> "Session open"; else -> "Last session" }
-+            sessionText.text = "$state  ·  ${snap.duration()}\n" + snap.game.ifBlank { service?.sessionTitle.orEmpty() }
++            sessionText.text = getString(R.string.session_title,state,snap.duration(),snap.game.ifBlank { service?.sessionTitle.orEmpty() })
 +            listOf(snap.moves,snap.recalls,snap.wins).forEachIndexed { i,n -> sessionValues[i].text=n.toString() }
 +            track.update(snap.progress,snap.failures,snap.noChange,snap.unknown)
 +            val feedback = if (service?.hasLesson == true) "Save or discard your lesson in the floating Watch panel." else PlayerService.status
-+            statusText.text = "${snap.progress} progress  ·  ${snap.failures} failed  ·  ${snap.noChange} unchanged  ·  ${snap.unknown} unsure\n$feedback"
++            statusText.text = getString(R.string.session_results,snap.progress,snap.failures,snap.noChange,snap.unknown,feedback)
 +            stopButton.visibility = if (hasSession && !service.hasLesson) View.VISIBLE else View.GONE
 +        }
 +        val pkg = selected().packageName
@@ -1208,7 +1213,7 @@ index af9a059..02688e9 100644
 +            memoryCount = ""
 +            nextMemoryRefresh = 0
 +            memoryValues.forEach { it.text = "—" }
-+            memoryText.text = "Loading game memory…"
++            memoryText.setText(R.string.memory_loading)
 +            allPoints = emptyList()
 +            groupMap()
 +        }
@@ -1228,19 +1233,20 @@ index af9a059..02688e9 100644
 +                result.onSuccess { (stats,points) ->
 +                    memoryCount = "${stats.states} states · ${stats.watched} watched · ${stats.positive} positive · ${stats.negative} negative"
 +                    listOf(stats.states.toLong(),stats.watched.toLong(),stats.positive).forEachIndexed { i,n -> memoryValues[i].text=n.toString() }
-+                    memoryText.text = "All goals  ·  ${stats.negative} negative outcomes\nPositive and negative counts are automatic estimates."
++                    memoryText.text = resources.getQuantityString(R.plurals.memory_summary,
++                        stats.negative.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),stats.negative)
 +                    if (points != allPoints) {
 +                        if (allPoints.isEmpty()) landscapeMap = (points.firstOrNull()?.aspect ?: 0f) > 1f
 +                        allPoints = points
 +                        groupMap()
 +                    }
-+                }.onFailure { memoryText.text = "Couldn’t refresh game memory. Retrying…" }
++                }.onFailure { memoryText.setText(R.string.memory_error) }
              }
          }
 -        memoryText.text = memoryCount
      }
 
-@@ -615,4 +1046,5 @@ class MainActivity : Activity() {
+@@ -615,4 +1050,5 @@ class MainActivity : Activity() {
 
      private fun importModel(uri: Uri) {
 +        if (protectLesson() || importing || ModelDownloadService.active) return
@@ -1364,7 +1370,7 @@ index 7fbf215..4e571bd 100644
          set(value) { prefs.edit().putInt("wins:"+gamePackage,value.coerceIn(0,1000)).apply() }
      var batteryFloor: Int
 diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
-index f0e6b99..148bc51 100644
+index f0e6b99..9951a0d 100644
 --- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
 +++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
 @@ -34,4 +34,6 @@ import app.gamelearner.PracticeActivity
@@ -1374,7 +1380,28 @@ index f0e6b99..148bc51 100644
 +import app.gamelearner.ui.Ink
  import app.gamelearner.agent.ScreenWord
  import app.gamelearner.agent.VisionPolicy
-@@ -116,5 +118,10 @@ class PlayerService : AccessibilityService() {
+@@ -48,4 +50,20 @@ import kotlin.math.max
+ import kotlin.math.roundToInt
+
++// Guided input temporarily disables the play panel. Changing visibility alone
++// cannot make it touchable when the Watch panel is removed.
++internal fun restoreTouchPanel(panel: View, apply: (WindowManager.LayoutParams) -> Unit) {
++    val params = panel.layoutParams as? WindowManager.LayoutParams ?: return
++    val old = params.flags
++    val enabled = old and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
++    if (old != enabled) {
++        params.flags = enabled
++        try { apply(params) } catch (_: RuntimeException) {
++            params.flags = old
++            return
++        }
++    }
++    panel.visibility = View.VISIBLE
++}
++
+ class PlayerService : AccessibilityService() {
+     private val handler = Handler(Looper.getMainLooper())
+@@ -116,5 +134,10 @@ class PlayerService : AccessibilityService() {
      }
 
 -    fun begin(selected: GameProfile, goal: String, play: Boolean, watch: Boolean = false) {
@@ -1386,7 +1413,7 @@ index f0e6b99..148bc51 100644
 +        if (hasLesson) { setStatus("Save or discard your Watch lesson first."); return }
          controller.watch?.finish(false)
          sessionEpoch.incrementAndGet()
-@@ -147,22 +154,25 @@ class PlayerService : AccessibilityService() {
+@@ -147,22 +170,25 @@ class PlayerService : AccessibilityService() {
          }
          val token = sessionEpoch.get()
 -        if (play || watch) {
@@ -1428,13 +1455,18 @@ index f0e6b99..148bc51 100644
 +        handler.postDelayed({ launchWhenVisible(14) }, 650)
      }
 
-@@ -194,4 +204,5 @@ class PlayerService : AccessibilityService() {
+@@ -190,8 +216,9 @@ class PlayerService : AccessibilityService() {
+     internal fun hidePlayControls() { overlay?.visibility = View.INVISIBLE }
+     internal fun restoreWatchControls() {
+-        if (activeSession && teaching == null && preview == null) overlay?.visibility = View.VISIBLE
++        restoreControlsAfterCapture(sessionEpoch.get())
+     }
 
      fun stopPlaying() {
 +        if (hasLesson) { setStatus("Save or discard your Watch lesson before stopping."); return }
          activeSession = false
          sessionEpoch.incrementAndGet()
-@@ -216,4 +227,8 @@ class PlayerService : AccessibilityService() {
+@@ -216,4 +243,8 @@ class PlayerService : AccessibilityService() {
 
      private fun currentWindow(targetPackage: String): AccessibilityWindowInfo? {
 +        if (targetPackage == packageName && !PracticeActivity.resumed) {
@@ -1443,7 +1475,22 @@ index f0e6b99..148bc51 100644
 +        }
          val keyguard = getSystemService(KeyguardManager::class.java)
          val power = getSystemService(PowerManager::class.java)
-@@ -682,19 +697,15 @@ class PlayerService : AccessibilityService() {
+@@ -376,12 +407,6 @@ class PlayerService : AccessibilityService() {
+     private fun restoreControlsAfterCapture(token: Long) {
+         if (activeSession && token == sessionEpoch.get() && teaching == null && preview == null && controller.watch == null) {
+-            val panel = overlay
+-            if (panel != null) {
+-                val params = panel.layoutParams as? WindowManager.LayoutParams
+-                if (params != null && params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0) {
+-                    params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+-                    runCatching { windowsManager.updateViewLayout(panel, params) }
+-                }
+-                panel.visibility = View.VISIBLE
++            overlay?.let { panel ->
++                restoreTouchPanel(panel) { params -> windowsManager.updateViewLayout(panel,params) }
+             }
+         }
+@@ -682,19 +707,15 @@ class PlayerService : AccessibilityService() {
 
      private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 -    private fun darkCard() = GradientDrawable().apply {
@@ -1473,7 +1520,7 @@ index f0e6b99..148bc51 100644
 +        setPadding(dp(3),0,dp(3),0)
          setOnClickListener { onClick() }
      }
-@@ -703,67 +714,79 @@ class PlayerService : AccessibilityService() {
+@@ -703,67 +724,79 @@ class PlayerService : AccessibilityService() {
          if (overlay != null) return
          val column = LinearLayout(this).apply {
 -            orientation = LinearLayout.VERTICAL; background = darkCard()
@@ -1599,7 +1646,7 @@ index f0e6b99..148bc51 100644
 +            minOf(dp(280),displayBounds().width()), WindowManager.LayoutParams.WRAP_CONTENT,
              WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-@@ -771,4 +794,14 @@ class PlayerService : AccessibilityService() {
+@@ -771,4 +804,14 @@ class PlayerService : AccessibilityService() {
              PixelFormat.TRANSLUCENT,
          ).apply { gravity = Gravity.TOP or Gravity.LEFT; x = dp(8); y = dp(45) }
 +        column.addOnLayoutChangeListener { view,_,_,_,_,_,_,_,_ ->
@@ -1614,7 +1661,7 @@ index f0e6b99..148bc51 100644
 +        }
          var initialX = 0; var initialY = 0; var downX = 0f; var downY = 0f
          title.setOnTouchListener { _, event ->
-@@ -810,9 +843,17 @@ class PlayerService : AccessibilityService() {
+@@ -810,9 +853,17 @@ class PlayerService : AccessibilityService() {
          decision=callback;decisionDiscard=onDiscard;executeButton?.isEnabled=true
          // A reviewed suggestion must remain reachable even in compact mode.
 -        executeButton?.let{(it.parent as? View)?.visibility=View.VISIBLE}
@@ -1725,7 +1772,7 @@ index 0000000..dc6a225
 +    }
 +}
 diff --git a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
-index a976f9c..efeed6a 100644
+index a976f9c..3e588d9 100644
 --- a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
 +++ b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
 @@ -14,4 +14,5 @@ class ExperienceStore(context: Context) :
@@ -1811,7 +1858,29 @@ index a976f9c..efeed6a 100644
 +        invalidateCache()
      }
 
-@@ -373,5 +410,5 @@ class ExperienceStore(context: Context) :
+@@ -344,4 +381,8 @@ class ExperienceStore(context: Context) :
+                 val hg=count("human_good");val hb=count("human_bad")
+                 val ag=count("auto_positive");val ab=count("auto_negative")
++                // Only a valid, human-confirmed Watch entry can restore Watch
++                // provenance. Never import arbitrary strategy labels.
++                val watched = row.optString("source") == WatchPolicy.SOURCE && hg > 0 &&
++                    VisualKey.valid(key) && parsed.points.all { it.x in .02f.. .98f && it.y in .02f.. .98f }
+                 val outcome=row.optString("observed_outcome","unknown")
+                 require(outcome in OUTCOMES) { "Invalid outcome." }
+@@ -353,9 +394,11 @@ class ExperienceStore(context: Context) :
+                 val id=existing
+                 if(id!=null){
++                    if (watched) db.execSQL("UPDATE experiences SET source=? WHERE id=?",
++                        arrayOf<Any>(WatchPolicy.SOURCE,id))
+                     db.execSQL("UPDATE experiences SET good=max(good,?),bad=max(bad,?),auto_good=max(auto_good,?),auto_bad=max(auto_bad,?) WHERE id=?",arrayOf<Any>(hg,hb,ag,ab,id))
+                 }else{
+                     db.insertOrThrow("experiences",null,ContentValues().apply{
+                         put("game",game);put("goal",goal);put("signature",sig);put("action",action)
+-                        put("source","restored");put("good",hg);put("bad",hb);put("auto_good",ag);put("auto_bad",ab)
++                        put("source",if (watched) WatchPolicy.SOURCE else "restored");put("good",hg);put("bad",hb);put("auto_good",ag);put("auto_bad",ab)
+                         put("outcome",outcome);put("visual_key",key)
+                         put("created_at",row.optLong("created_at_ms",System.currentTimeMillis()).coerceIn(0,System.currentTimeMillis()))
+@@ -373,5 +416,5 @@ class ExperienceStore(context: Context) :
 
      internal fun invalidateCache(){
 -        cacheScope=null;cache.clear();yarnDirty=true
@@ -2342,10 +2411,24 @@ index 154b4d1..0000000
 -    }
 -}
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index 48d685b..77bb43f 100644
+index 48d685b..0282958 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -19,8 +19,8 @@
+@@ -2,4 +2,13 @@
+     <string name="app_name">GameLearner</string>
+     <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Watch me observes game button clicks while you play. Guided mode receives and forwards the moves you draw. Saved examples and screenshot processing stay on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
++    <string name="map_example">%1$d / %2$d  ·  %3$s  ·  %4$s  ·  %5$d ms\n%6$s</string>
++    <string name="session_title">%1$s  ·  %2$s\n%3$s</string>
++    <string name="session_results">%1$d progress  ·  %2$d failed  ·  %3$d unchanged  ·  %4$d unsure\n%5$s</string>
++    <string name="memory_loading">Loading game memory…</string>
++    <string name="memory_error">Couldn’t refresh game memory. Retrying…</string>
++    <plurals name="memory_summary">
++        <item quantity="one">All goals  ·  %1$d negative outcome\nPositive and negative counts are estimates.</item>
++        <item quantity="other">All goals  ·  %1$d negative outcomes\nPositive and negative counts are estimates.</item>
++    </plurals>
+     <plurals name="watch_header">
+         <item quantity="one">%1$s · %2$d move · tap or drag\n%3$s</item>
+@@ -19,8 +28,8 @@
          <item name="android:windowLightNavigationBar">false</item>
          <item name="android:windowActionModeOverlay">true</item>
 -        <item name="android:colorAccent">#76E8D4</item>
@@ -2360,10 +2443,10 @@ index 48d685b..77bb43f 100644
  </resources>
 diff --git a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
 new file mode 100644
-index 0000000..0d17a4a
+index 0000000..8dc0106
 --- /dev/null
 +++ b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,228 @@
 +package app.gamelearner
 +
 +import android.app.Application
@@ -2374,6 +2457,8 @@ index 0000000..0d17a4a
 +import android.os.Looper
 +import android.view.View
 +import android.view.ViewGroup
++import android.view.WindowManager
++import app.gamelearner.access.restoreTouchPanel
 +import android.widget.EditText
 +import app.gamelearner.agent.*
 +import app.gamelearner.game.GameProfiles
@@ -2491,7 +2576,39 @@ index 0000000..0d17a4a
 +            render(root,"controls")
 +            assertEquals(View.VISIBLE,map.visibility)
 +            assertTrue(map.contentDescription.toString().contains("3 examples"))
++            val detail = root.findViewWithTag<android.widget.TextView>("map-detail")
++            root.findViewWithTag<View>("map-1").performClick()
++            assertTrue(detail.text.toString().contains("swipe"))
++            assertTrue(detail.text.toString().contains("300 ms"))
++            root.findViewWithTag<View>("map--1").performClick()
++            assertTrue(detail.text.toString().contains("tap"))
++            root.findViewWithTag<View>("map-0").performClick()
++            assertTrue(detail.text.toString().contains("Taps 1"))
 +        } finally { controller.pause().stop().destroy() }
++    }
++
++    @Test fun completedSessionShowsResultsWithoutAnActiveStopButton() {
++        Settings(app).reduceMotion = true
++        SessionMonitor.reset(game.title)
++        SessionMonitor.start()
++        SessionMonitor.move(true)
++        SessionMonitor.outcome("progress")
++        SessionMonitor.phase("win")
++        SessionMonitor.pause()
++        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
++        try {
++            val root = controller.get().findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
++            render(root,"session")
++            val results = root.findViewWithTag<android.widget.TextView>("session-results")
++            assertTrue(results.isShown)
++            assertTrue(results.text.toString().contains("1 progress"))
++            assertFalse(root.findViewWithTag<View>("stop-session").isShown)
++            root.findViewWithTag<View>("nav-1").performClick()
++            assertFalse(results.isShown)
++        } finally {
++            SessionMonitor.reset("")
++            controller.pause().stop().destroy()
++        }
 +    }
 +
 +    @Test fun watchUpdatesExistingMoveAndPreservesVetoAcrossReopen() {
@@ -2509,6 +2626,37 @@ index 0000000..0d17a4a
 +        ExperienceStore(app).use { db ->
 +            db.feedback(id,false)
 +            db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap)))
++            assertEquals(0,db.stats(target).watched)
++            assertTrue(db.confirmedControls(target,goal).isEmpty())
++        }
++    }
++
++    @Test fun leavingGuidedRestoresTouchWithoutChangingFocusFlags() {
++        val panel = View(app)
++        val protectedFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
++        panel.layoutParams = WindowManager.LayoutParams().apply {
++            flags = protectedFlags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
++        }
++        panel.visibility = View.INVISIBLE
++        var committed = 0
++        restoreTouchPanel(panel) { committed = it.flags }
++        assertEquals(protectedFlags,committed)
++        assertEquals(View.VISIBLE,panel.visibility)
++        restoreTouchPanel(panel) { fail("already touchable") }
++    }
++
++    @Test fun backupRestoresWatchExamplesAndMergesWithoutWeakeningCorrections() {
++        ExperienceStore(app).use { db ->
++            db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap)))
++            val backup = db.exportJson(target)
++            db.delete(target)
++            db.restoreJson(target,backup)
++            assertTrue(db.confirmedControls(target,goal).single().watched)
++            assertEquals(1,db.stats(target).watched)
++            val id = db.nearest(target,goal,signature).single().id
++            db.feedback(id,false)
++            db.restoreJson(target,backup)
++            assertEquals(1,db.count(target))
 +            assertEquals(0,db.stats(target).watched)
 +            assertTrue(db.confirmedControls(target,goal).isEmpty())
 +        }
