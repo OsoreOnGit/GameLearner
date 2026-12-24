@@ -131,7 +131,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo '1121e62b9fee6e98b9b6f73b28cdb522d8c30ec115670e50650bf5ff6716d005  patches/v25/dashboard.patch' | sha256sum --check
+          echo 'bbc211e27643644bbbe9a77b111c8bd70bf46111e692a2938c5bfe6ff9f20c33  patches/v25/dashboard.patch' | sha256sum --check
           patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v25/dashboard.patch
           patch --batch --fuzz=0 -p1 -d GameLearner < patches/v25/dashboard.patch
           grep -Fq 'versionCode = 25' GameLearner/app/build.gradle.kts

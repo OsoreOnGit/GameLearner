@@ -7,7 +7,7 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 - **Home** opens Watch me, Play, Teach, Check vision and Practice. Tap the selected game to change it. The session card shows observed outcomes and recalled moves. The floating panel starts compact on a fresh installation. Drag its title to move it or tap **Tools** for more actions.
 - **Games** lets you search installed apps by title or package, enroll a game, change its goal, and set the session pace, duration and targets.
 - **Learning** shows totals for the game and a map of up to 80 recently added, confirmed controls for the current goal. Browse the examples using **Previous** and **Next**. Tap **All** to see the whole group. Portrait and landscape have separate maps. Dot positions are relative to the game window. No screenshot is needed.
-- **Settings** manages Android access, model downloads, play preferences, reduced motion and diagnostics. A model is optional for Watch. Use **Practice → Tools → Tap test** to check touch delivery.
+- **Settings** manages Android access, model downloads, play preferences, reduced motion and diagnostics. A model is optional for Watch. Use **Practice → Tools → Tap test** to check touch delivery. Leaving the Practice screen stops its session.
 
 Watch now retains a failed save for retry while the service is running. A saved demonstration that matches a prior AI move updates the existing example and keeps its feedback. The app checks battery, temperature and session time again before sending a reviewed move.
 
