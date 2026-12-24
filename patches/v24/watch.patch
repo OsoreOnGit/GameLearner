@@ -12,7 +12,7 @@ index aba70c1..feca76d 100644
          ndk { abiFilters += listOf("arm64-v8a") }
      }
 diff --git a/app/src/main/java/app/gamelearner/MainActivity.kt b/app/src/main/java/app/gamelearner/MainActivity.kt
-index 2a7fae6..d629db8 100644
+index 2a7fae6..af9a059 100644
 --- a/app/src/main/java/app/gamelearner/MainActivity.kt
 +++ b/app/src/main/java/app/gamelearner/MainActivity.kt
 @@ -172,5 +172,5 @@ class MainActivity : Activity() {
@@ -33,7 +33,7 @@ index 2a7fae6..d629db8 100644
          play.addView(button("Open game & start", true) { begin(true) })
          play.addView(text("If game recognition is uncertain, the panel shows the detected and expected package. The session waits without touching other apps. Use the practice panel's Tap test to test input without AI or capture.", 12f, muted))
 +        play.addView(button("Open game & watch me", true) { begin(false, watch = true) })
-+        play.addView(text("Play normally. Watch learns Android button presses. If the counter stays at zero, tap Guided for a gold border. Guided sends each one-finger tap, hold or swipe after you lift. Wait for Ready. Save confirms all examples for this goal. Discard forgets them.", 13f, muted))
++        play.addView(text("Play normally. Watch learns Android button presses. If the counter stays at zero, tap Guided for a gold border. Guided sends each one-finger tap, hold or swipe after you lift. Wait for Ready. Undo removes the last example. Save confirms the batch for this goal. Discard forgets it.", 13f, muted))
 +        play.addView(text("Only watch gameplay. Leave watch mode before entering private information. Changing apps or opening a restricted screen stops observation. No screenshots or video are saved.", 12f, muted))
          play.addView(button("Open game & teach a move") { begin(false) })
          play.addView(button("Stop session") { PlayerService.instance?.stopPlaying() })
@@ -66,7 +66,7 @@ index 2a7fae6..d629db8 100644
                  }.getOrElse{"Memory statistics unavailable"}
                  runOnUiThread{
 diff --git a/app/src/main/java/app/gamelearner/access/PlayerService.kt b/app/src/main/java/app/gamelearner/access/PlayerService.kt
-index 76f539f..9436b56 100644
+index 76f539f..f0e6b99 100644
 --- a/app/src/main/java/app/gamelearner/access/PlayerService.kt
 +++ b/app/src/main/java/app/gamelearner/access/PlayerService.kt
 @@ -91,4 +91,5 @@ class PlayerService : AccessibilityService() {
@@ -83,21 +83,30 @@ index 76f539f..9436b56 100644
 +        controller.watch?.finish(false)
          sessionEpoch.incrementAndGet()
          activeSession = true
-@@ -145,8 +147,11 @@ class PlayerService : AccessibilityService() {
+@@ -145,9 +147,19 @@ class PlayerService : AccessibilityService() {
          }
          val token = sessionEpoch.get()
 -        if (play) {
 +        if (play || watch) {
++            var last: WatchWindow? = null
              fun launchWhenVisible(remaining: Int) {
                  if (token != sessionEpoch.get() || !activeSession) return
 -                if (isTargetForeground(selected.packageName) || remaining <= 0) controller.start()
+-                else handler.postDelayed({ launchWhenVisible(remaining - 1) }, 700)
 +                if (controller.running || controller.watch != null) return
-+                if (isTargetForeground(selected.packageName) || remaining <= 0) {
++                // Avoid anchoring a lesson to the temporary splash activity.
++                val ready = if (watch) {
++                    val current = watchWindow(selected.packageName)
++                    val stable = current != null && current == last
++                    last = current
++                    stable
++                } else isTargetForeground(selected.packageName)
++                if (ready || remaining <= 0) {
 +                    if (watch) controller.watchMe() else controller.start()
-+                }
-                 else handler.postDelayed({ launchWhenVisible(remaining - 1) }, 700)
++                } else handler.postDelayed({ launchWhenVisible(remaining - 1) }, 700)
              }
-@@ -155,4 +160,30 @@ class PlayerService : AccessibilityService() {
+             handler.postDelayed({ launchWhenVisible(12) }, 700)
+@@ -155,4 +167,30 @@ class PlayerService : AccessibilityService() {
      }
 
 +    internal fun watchDisplay() = displayBounds()
@@ -128,7 +137,7 @@ index 76f539f..9436b56 100644
 +
      fun stopPlaying() {
          activeSession = false
-@@ -281,6 +312,9 @@ class PlayerService : AccessibilityService() {
+@@ -281,6 +319,9 @@ class PlayerService : AccessibilityService() {
              val (node, parentButton) = queue.removeFirst()
              val pkg = node.packageName?.toString()
 -            if (node.windowId != frame.windowId || (pkg != null && pkg != frame.packageName) ||
@@ -140,14 +149,14 @@ index 76f539f..9436b56 100644
 +            }
              val r = Rect().also { node.getBoundsInScreen(it) }
              val visible = node.isVisibleToUser && pkg == frame.packageName && r.intersect(frame.bounds)
-@@ -334,5 +368,5 @@ class PlayerService : AccessibilityService() {
+@@ -334,5 +375,5 @@ class PlayerService : AccessibilityService() {
 
      private fun restoreControlsAfterCapture(token: Long) {
 -        if (activeSession && token == sessionEpoch.get() && teaching == null && preview == null) {
 +        if (activeSession && token == sessionEpoch.get() && teaching == null && preview == null && controller.watch == null) {
              val panel = overlay
              if (panel != null) {
-@@ -347,10 +381,12 @@ class PlayerService : AccessibilityService() {
+@@ -347,10 +388,12 @@ class PlayerService : AccessibilityService() {
      }
 
 -    fun capture(targetPackage: String, callback: (Result<GameFrame>) -> Unit) {
@@ -161,21 +170,21 @@ index 76f539f..9436b56 100644
 +            lesson?.capturing(false)
              restoreControlsAfterCapture(token)
              callback(result)
-@@ -358,5 +394,5 @@ class PlayerService : AccessibilityService() {
+@@ -358,5 +401,5 @@ class PlayerService : AccessibilityService() {
          val gap = max(0L, 450L - (SystemClock.elapsedRealtime() - lastCapture))
          handler.postDelayed({
 -            if (!activeSession || token != sessionEpoch.get() || overlay == null || profile?.packageName != targetPackage) {
 +            if (!allowed() || !activeSession || token != sessionEpoch.get() || overlay == null || profile?.packageName != targetPackage) {
                  deliver(Result.failure(IllegalStateException("The session was stopped.")))
                  return@postDelayed
-@@ -399,5 +435,5 @@ class PlayerService : AccessibilityService() {
+@@ -399,5 +442,5 @@ class PlayerService : AccessibilityService() {
                          val now = currentWindow(targetPackage)
                          val nowBounds = Rect().also { now?.getBoundsInScreen(it) }
 -                        check(activeSession && token == sessionEpoch.get() && overlay != null &&
 +                        check(allowed() && activeSession && token == sessionEpoch.get() && overlay != null &&
                              profile?.packageName == targetPackage && now?.id == expectedWindowId) {
                              "The foreground game changed."
-@@ -474,7 +510,8 @@ class PlayerService : AccessibilityService() {
+@@ -474,7 +517,8 @@ class PlayerService : AccessibilityService() {
                  } else {
                      overlay?.visibility = View.INVISIBLE
 +                    lesson?.capturing(true)
@@ -185,14 +194,14 @@ index 76f539f..9436b56 100644
 +                            if (allowed() && activeSession && token == sessionEpoch.get() &&
                                  currentWindow(targetPackage)?.id == expectedWindowId) {
                                  takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, resultCallback)
-@@ -663,5 +700,5 @@ class PlayerService : AccessibilityService() {
+@@ -663,5 +707,5 @@ class PlayerService : AccessibilityService() {
          }
          val title = TextView(this).apply {
 -            text = "GAMELEARNER 2.3  ·  drag to move"
 +            text = "GAMELEARNER 2.4  ·  drag to move"
              textSize = 10f; setTextColor(Color.rgb(150, 242, 200))
              setPadding(dp(6), dp(3), dp(6), dp(4))
-@@ -702,4 +739,7 @@ class PlayerService : AccessibilityService() {
+@@ -702,4 +746,7 @@ class PlayerService : AccessibilityService() {
          }, LinearLayout.LayoutParams(0, dp(42), 1f))
          column.addView(visionRow)
 +        if (profile?.id != "practice") column.addView(miniButton("Watch me · learn while I play") {
@@ -202,10 +211,10 @@ index 76f539f..9436b56 100644
              column.addView(miniButton("Tap test (no screenshot or AI)") { testPracticeTap() },
 diff --git a/app/src/main/java/app/gamelearner/access/WatchPanel.kt b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
 new file mode 100644
-index 0000000..3618ade
+index 0000000..713a82e
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,263 @@
 +package app.gamelearner.access
 +
 +import android.graphics.Color
@@ -219,6 +228,7 @@ index 0000000..3618ade
 +import android.widget.Button
 +import android.widget.LinearLayout
 +import android.widget.TextView
++import app.gamelearner.R
 +import app.gamelearner.agent.GameAction
 +import app.gamelearner.agent.TouchPoint
 +import app.gamelearner.agent.WatchPolicy
@@ -234,6 +244,8 @@ index 0000000..3618ade
 +    private val service: PlayerService,
 +    private val window: WatchWindow,
 +    private val toggle: () -> Unit,
++    private val undoLast: () -> Unit,
++    private val beginStroke: () -> Boolean,
 +    private val finish: (Boolean) -> Unit,
 +    private val gesture: (GameAction?) -> Unit,
 +) {
@@ -244,11 +256,12 @@ index 0000000..3618ade
 +    private val mint = Color.rgb(117, 245, 205)
 +    private val gold = Color.rgb(255, 204, 100)
 +    private val bar = LinearLayout(service)
-+    private val heading = TextView(service)
++    private val heading = Handle()
 +    private var surface: StrokeSurface? = null
-+    private val switch = button("Guided") { toggle() }
-+    private val save = button("Save 0") { finish(true) }
-+    private val discard = button("Discard") { finish(false) }
++    private val switch = button(R.string.watch_guided) { toggle() }
++    private val undo = button(R.string.watch_undo) { undoLast() }
++    private val save = button(R.string.watch_save) { finish(true) }
++    private val discard = button(R.string.watch_discard) { finish(false) }
 +    private var showing = false
 +
 +    private fun box(color: Int, edge: Int) = GradientDrawable().apply {
@@ -257,8 +270,8 @@ index 0000000..3618ade
 +        setStroke(dp(1), edge)
 +    }
 +
-+    private fun button(label: String, action: () -> Unit) = Button(service).apply {
-+        text = label
++    private fun button(label: Int, action: () -> Unit) = Button(service).apply {
++        setText(label)
 +        isAllCaps = false
 +        textSize = 12f
 +        setTextColor(Color.WHITE)
@@ -295,43 +308,72 @@ index 0000000..3618ade
 +        }
 +        bar.addView(heading, LinearLayout.LayoutParams(-1, dp(43)))
 +        val row = LinearLayout(service)
-+        for (button in listOf(switch, save, discard)) row.addView(button,
++        for (button in listOf(switch, undo, save, discard)) row.addView(button,
 +            LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
 +        bar.addView(row)
-+        val width = minOf(dp(285), b.width())
++        val width = minOf(dp(300), b.width())
 +        val lp = params(width, WindowManager.LayoutParams.WRAP_CONTENT, b.left + (b.width() - width) / 2,
 +            b.top + dp(33))
-+        val rtl = service.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
-+        var dx = 0f
-+        var dy = 0f
-+        heading.setOnTouchListener { _, event ->
-+            val raw = if (rtl) -event.rawX else event.rawX
-+            when (event.actionMasked) {
-+                MotionEvent.ACTION_DOWN -> { dx = lp.x - raw; dy = lp.y - event.rawY }
-+                MotionEvent.ACTION_MOVE -> {
-+                    val start = if (rtl) service.watchDisplay().right - b.right else b.left
-+                    lp.x = (raw + dx).roundToInt().coerceIn(start, start + (b.width() - bar.width).coerceAtLeast(0))
-+                    lp.y = (event.rawY + dy).roundToInt().coerceIn(b.top, maxOf(b.top, b.bottom - bar.height))
-+                    runCatching { wm.updateViewLayout(bar, lp) }
-+                }
-+            }
-+            true
-+        }
 +        wm.addView(bar, lp)
 +        showing = true
 +    }
 +
++    private inner class Handle : TextView(service) {
++        private val rtl = service.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
++        private var startX = 0f
++        private var startY = 0f
++        private var leftAtDown = 0
++        private var topAtDown = 0
++        private var moved = false
++        init { isClickable = true }
++        override fun performClick(): Boolean {
++            super.performClick()
++            val lp = bar.layoutParams as WindowManager.LayoutParams
++            val bottom = maxOf(b.top, b.bottom - bar.height - dp(40))
++            lp.y = if (lp.y + bar.height / 2 < b.centerY()) bottom else minOf(b.top + dp(33), bottom)
++            runCatching { wm.updateViewLayout(bar, lp) }
++            return true
++        }
++        override fun onTouchEvent(event: MotionEvent): Boolean {
++            val lp = bar.layoutParams as WindowManager.LayoutParams
++            when (event.actionMasked) {
++                MotionEvent.ACTION_DOWN -> {
++                    startX = event.rawX
++                    startY = event.rawY
++                    leftAtDown = lp.x
++                    topAtDown = lp.y
++                    moved = false
++                }
++                MotionEvent.ACTION_MOVE -> {
++                    val dx = event.rawX - startX
++                    val dy = event.rawY - startY
++                    if (!moved && kotlin.math.hypot(dx, dy) < dp(6)) return true
++                    moved = true
++                    val start = if (rtl) service.watchDisplay().right - b.right else b.left
++                    lp.x = (leftAtDown + if (rtl) -dx else dx).roundToInt()
++                        .coerceIn(start, start + (b.width() - bar.width).coerceAtLeast(0))
++                    lp.y = (topAtDown + dy).roundToInt().coerceIn(b.top, maxOf(b.top, b.bottom - bar.height))
++                    runCatching { wm.updateViewLayout(bar, lp) }
++                }
++                MotionEvent.ACTION_UP -> if (!moved) performClick()
++            }
++            return true
++        }
++    }
++
 +    fun update(guided: Boolean, frozen: Boolean, busy: Boolean, count: Int, label: String) {
-+        val mode = if (frozen) "Paused" else if (guided) "Guided" else "Watch"
++        val mode = if (frozen) R.string.watch_paused else if (guided) R.string.watch_guided else R.string.watch_passive
 +        heading.setTextColor(if (guided || frozen) gold else mint)
-+        heading.text = "$mode · $count moves · drag here\n$label"
-+        switch.text = if (guided) "Watch" else "Guided"
++        heading.text = service.getString(R.string.watch_header, service.getString(mode), count, label)
++        switch.setText(if (guided) R.string.watch_passive else R.string.watch_guided)
 +        switch.visibility = if (frozen) View.GONE else View.VISIBLE
 +        switch.isEnabled = !busy
-+        save.text = "Save $count"
++        undo.isEnabled = !busy && count > 0
++        undo.setTextColor(if (undo.isEnabled) Color.WHITE else Color.LTGRAY)
++        save.text = service.getString(R.string.watch_save, count)
 +        save.isEnabled = !busy && count > 0
 +        save.setTextColor(if (save.isEnabled) mint else Color.LTGRAY)
-+        discard.text = if (count == 0) "Close" else "Discard"
++        discard.setText(if (count == 0) R.string.watch_close else R.string.watch_discard)
 +    }
 +
 +    /** This surface is never created in passive mode. Keep the stop bar above it. */
@@ -372,10 +414,16 @@ index 0000000..3618ade
 +        }
 +    }
 +
-+    fun forwarding(value: Boolean) {
-+        val view = surface ?: return
++    fun forwarding(value: Boolean): Boolean {
++        val view = surface ?: return false
 +        view.reset()
-+        view.visibility = if (value) View.INVISIBLE else View.VISIBLE
++        val lp = view.layoutParams as? WindowManager.LayoutParams ?: return false
++        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
++        lp.flags = if (value) lp.flags or flag else lp.flags and flag.inv()
++        return runCatching {
++            wm.updateViewLayout(view, lp)
++            view.visibility = if (value) View.INVISIBLE else View.VISIBLE
++        }.isSuccess
 +    }
 +
 +    fun close() {
@@ -392,12 +440,23 @@ index 0000000..3618ade
 +                setColor(Color.TRANSPARENT)
 +                setStroke(dp(2), gold)
 +            }
-+            contentDescription = "Guided game input. One finger at a time."
++            contentDescription = service.getString(R.string.watch_surface)
++            isClickable = true
 +        }
-+        fun reset() { points.clear() }
++        private var tap: GameAction? = null
++        fun reset() { points.clear(); tap = null }
++        override fun performClick(): Boolean {
++            super.performClick()
++            // An accessibility click without a physical target must never generate a game tap.
++            val selected = tap ?: return false
++            tap = null
++            gesture(selected)
++            return true
++        }
 +        override fun onTouchEvent(event: MotionEvent): Boolean {
 +            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
 +                reset()
++                if (!beginStroke()) return true
 +                began = event.eventTime
 +            } else if (points.isEmpty()) return true
 +            if (event.pointerCount != 1 || event.actionMasked == MotionEvent.ACTION_CANCEL ||
@@ -410,7 +469,10 @@ index 0000000..3618ade
 +            if (event.actionMasked == MotionEvent.ACTION_UP) {
 +                val move = WatchPolicy.stroke(points, event.eventTime - began, b.width(), b.height(), dp(12))
 +                reset()
-+                gesture(move)
++                if (move?.kind == "tap") {
++                    tap = move
++                    performClick()
++                } else gesture(move)
 +            }
 +            return true
 +        }
@@ -559,10 +621,10 @@ index 9ec1621..f4be0ec 100644
                          tutorial || stalled >= 2 || words.none { !it.fragment && !it.visualHint }))
 diff --git a/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
 new file mode 100644
-index 0000000..3683af9
+index 0000000..4d70c96
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/agent/WatchPolicy.kt
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,116 @@
 +package app.gamelearner.agent
 +
 +import kotlin.math.abs
@@ -586,6 +648,11 @@ index 0000000..3683af9
 +            !ScreenFeatures.valid(screen.signature)) return false
 +        if (examples.any { it.key == screen.key && AdaptivePolicy.sameAction(it.action, action) }) return false
 +        examples.add(WatchExample(screen.signature.copyOf(), screen.key, action))
++        return true
++    }
++    fun undo(): Boolean {
++        if (examples.isEmpty()) return false
++        examples.removeAt(examples.lastIndex)
 +        return true
 +    }
 +    fun finish(save: Boolean): List<WatchExample> {
@@ -676,10 +743,10 @@ index 0000000..3683af9
 +}
 diff --git a/app/src/main/java/app/gamelearner/agent/WatchSession.kt b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
 new file mode 100644
-index 0000000..ab4e70f
+index 0000000..5d8ddde
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/agent/WatchSession.kt
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,296 @@
 +package app.gamelearner.agent
 +
 +import android.graphics.Rect
@@ -712,7 +779,7 @@ index 0000000..ab4e70f
 +    private val main = Handler(Looper.getMainLooper())
 +    private val settings = Settings(service)
 +    private val lesson = WatchLesson()
-+    private val panel = WatchPanel(service, window, ::toggleMode, ::finish, ::guidedGesture)
++    private val panel = WatchPanel(service, window, ::toggleMode, ::undoLast, ::beginStroke, ::finish, ::guidedGesture)
 +    private val started = SystemClock.elapsedRealtime()
 +    private var closed = false
 +    private var frozen = false
@@ -720,6 +787,7 @@ index 0000000..ab4e70f
 +    private var busy = false
 +    private var generation = 0L
 +    private var screen: WatchScreen? = null
++    private var pressedScreen: WatchScreen? = null
 +    private val refresh = Runnable { if (active() && !busy) capture(null, null) }
 +    private val guard = object : Runnable {
 +        override fun run() {
@@ -754,6 +822,7 @@ index 0000000..ab4e70f
 +        generation++
 +        main.removeCallbacks(refresh)
 +        screen = null
++        pressedScreen = null
 +        busy = false
 +        panel.capturing(false)
 +    }
@@ -846,10 +915,23 @@ index 0000000..ab4e70f
 +        schedule(180)
 +    }
 +
++    private fun undoLast() {
++        if (!closed && !busy && lesson.undo()) status("Last example removed. Game unchanged.")
++    }
++
++    private fun beginStroke(): Boolean {
++        if (!active() || !guided || busy) return false
++        if (!sameWindow()) { freeze("Game left"); return false }
++        pressedScreen = screen?.takeIf { it.fresh(SystemClock.elapsedRealtime()) }
++        if (pressedScreen == null) status("Wait for Ready before moving.")
++        return pressedScreen != null
++    }
++
 +    private fun guidedGesture(move: GameAction?) {
 +        if (!active() || !guided || busy) return
 +        if (!sameWindow()) { freeze("Game left"); return }
-+        val before = screen
++        val before = pressedScreen
++        pressedScreen = null
 +        if (move == null) { status("Use one finger for up to 1.2 seconds."); return }
 +        if (before == null || !before.fresh(SystemClock.elapsedRealtime())) {
 +            status("Wait for Ready before moving.")
@@ -908,6 +990,7 @@ index 0000000..ab4e70f
 +                        if (observation.context.loading || !observation.fresh(SystemClock.elapsedRealtime())) {
 +                            busy = false
 +                            screen = null
++                            pressedScreen = null
 +                            status("Waiting for a fresh game screen")
 +                            schedule(550)
 +                        } else if (before != null && move != null) {
@@ -936,14 +1019,21 @@ index 0000000..ab4e70f
 +    }
 +
 +    private fun forward(token: Long, frame: GameFrame, observation: WatchScreen, move: GameAction) {
-+        panel.forwarding(true)
++        if (!panel.forwarding(true)) {
++            frame.bitmap.recycle()
++            freeze("Guided input unavailable")
++            return
++        }
 +        status("Sending your ${move.kind}…")
 +        service.performGameAction(game.packageName, frame, move, stillAllowed = {
 +            current(token) && guided && busy && sameWindow() && !panel.overlaps(move)
 +        }) { ok, message ->
 +            if (!frame.bitmap.isRecycled) frame.bitmap.recycle()
 +            if (!current(token)) return@performGameAction
-+            panel.forwarding(false)
++            if (!panel.forwarding(false)) {
++                freeze("Guided input stopped")
++                return@performGameAction
++            }
 +            busy = false
 +            if (ok) remember(observation, move)
 +            else {
@@ -954,22 +1044,31 @@ index 0000000..ab4e70f
 +    }
 +}
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index c6af807..7d8c807 100644
+index c6af807..9b70ca9 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1,5 +1,5 @@
+@@ -1,5 +1,14 @@
  <resources>
      <string name="app_name">GameLearner</string>
 -    <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Screenshots are processed on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
 +    <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Watch me observes game button clicks while you play. Guided mode receives and forwards the moves you draw. Saved examples and screenshot processing stay on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
++    <string name="watch_header">%1$s · %2$d moves · tap or drag\n%3$s</string>
++    <string name="watch_save">Save %1$d</string>
++    <string name="watch_passive">Watch</string>
++    <string name="watch_guided">Guided</string>
++    <string name="watch_paused">Paused</string>
++    <string name="watch_undo">Undo</string>
++    <string name="watch_close">Close</string>
++    <string name="watch_discard">Discard</string>
++    <string name="watch_surface">Guided game input. One finger at a time.</string>
      <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
          <item name="android:fontFamily">sans</item>
 diff --git a/app/src/test/java/app/gamelearner/agent/WatchPolicyTest.kt b/app/src/test/java/app/gamelearner/agent/WatchPolicyTest.kt
 new file mode 100644
-index 0000000..f6e6850
+index 0000000..2a5b737
 --- /dev/null
 +++ b/app/src/test/java/app/gamelearner/agent/WatchPolicyTest.kt
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,164 @@
 +package app.gamelearner.agent
 +
 +import org.junit.Assert.*
@@ -1081,6 +1180,16 @@ index 0000000..f6e6850
 +        assertEquals(listOf(screen.key, other.key), saved.map { it.key })
 +        assertEquals(0, pending.size)
 +        assertTrue(pending.finish(true).isEmpty())
++    }
++
++    @Test fun undoRemovesOnlyTheNewestDistinctExample() {
++        val pending = WatchLesson()
++        assertFalse(pending.undo())
++        assertTrue(pending.add(screen, tap))
++        assertTrue(pending.add(screen, tap.copy(points = listOf(q))))
++        assertTrue(pending.undo())
++        assertEquals(listOf(tap), pending.finish(true).map { it.action })
++        assertFalse(pending.undo())
 +    }
 +
 +    @Test fun lessonsAreBoundedAndDiscardLeavesNothingToReuse() {

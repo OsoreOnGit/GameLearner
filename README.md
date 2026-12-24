@@ -5,9 +5,9 @@ GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game y
 ## Learn from a play session
 
 1. Select the game and goal. In **Autonomous play**, use **Open game & watch me**. You can also choose **Expand controls → Watch me** in the game. Autonomous play pauses.
-2. Play normally. **Watch** observes Android button clicks and long clicks. The counter shows distinct examples matched to a recent screen. Drag the heading to keep it clear of game controls.
+2. Play normally. **Watch** observes Android button clicks and long clicks. The counter shows distinct examples matched to a recent screen. Tap the heading to move the bar between the top and bottom, or drag it clear of game controls.
 3. If the counter stays at zero or you want to show swipes, tap **Guided**. A gold border marks the input area. Wait for **Ready**, then use one finger for up to 1.2 seconds. The app checks the screen and sends the move to the game after you lift. Wait for **Ready** again. Use **Watch** to return to passive observation.
-4. Choose **Save** once to confirm the whole lesson for this game and goal, or **Discard** to keep none of it. Press **Play** on the same goal to use saved examples. Enable **Review each suggested move** for the first run. Use **Wrong** to correct recalled moves.
+4. **Undo** removes the last distinct example from the lesson. It does not undo the move in the game. Choose **Save** once to confirm the whole lesson for this game and goal, or **Discard** to keep none of it. Press **Play** on the same goal to use saved examples. Enable **Review each suggested move** for the first run. Use **Wrong** to correct recalled moves.
 
 **What it learns.** GameLearner pairs each demonstrated gesture with the screen before it. A close match can recall a gesture. Repeated controls seen in different scenes can guide the local model, which must still check the current target. The Yarn solver can favor a demonstrated spool among eligible moves. Examples carry human feedback and do not automatically earn a win. The app never runs a recorded sequence on a timer.
 
