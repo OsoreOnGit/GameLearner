@@ -211,10 +211,10 @@ index 76f539f..f0e6b99 100644
              column.addView(miniButton("Tap test (no screenshot or AI)") { testPracticeTap() },
 diff --git a/app/src/main/java/app/gamelearner/access/WatchPanel.kt b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
 new file mode 100644
-index 0000000..713a82e
+index 0000000..34a5977
 --- /dev/null
 +++ b/app/src/main/java/app/gamelearner/access/WatchPanel.kt
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,268 @@
 +package app.gamelearner.access
 +
 +import android.graphics.Color
@@ -226,6 +226,7 @@ index 0000000..713a82e
 +import android.view.View
 +import android.view.WindowManager
 +import android.widget.Button
++import android.widget.FrameLayout
 +import android.widget.LinearLayout
 +import android.widget.TextView
 +import app.gamelearner.R
@@ -256,7 +257,7 @@ index 0000000..713a82e
 +    private val mint = Color.rgb(117, 245, 205)
 +    private val gold = Color.rgb(255, 204, 100)
 +    private val bar = LinearLayout(service)
-+    private val heading = Handle()
++    private val heading = TextView(service)
 +    private var surface: StrokeSurface? = null
 +    private val switch = button(R.string.watch_guided) { toggle() }
 +    private val undo = button(R.string.watch_undo) { undoLast() }
@@ -306,7 +307,10 @@ index 0000000..713a82e
 +            gravity = Gravity.CENTER_VERTICAL
 +            setPadding(dp(5), 0, dp(5), 0)
 +        }
-+        bar.addView(heading, LinearLayout.LayoutParams(-1, dp(43)))
++        val handle = Handle().apply {
++            addView(heading, FrameLayout.LayoutParams(-1, -1))
++        }
++        bar.addView(handle, LinearLayout.LayoutParams(-1, dp(43)))
 +        val row = LinearLayout(service)
 +        for (button in listOf(switch, undo, save, discard)) row.addView(button,
 +            LinearLayout.LayoutParams(0, dp(40), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
@@ -318,14 +322,14 @@ index 0000000..713a82e
 +        showing = true
 +    }
 +
-+    private inner class Handle : TextView(service) {
++    private inner class Handle : FrameLayout(service) {
 +        private val rtl = service.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 +        private var startX = 0f
 +        private var startY = 0f
 +        private var leftAtDown = 0
 +        private var topAtDown = 0
 +        private var moved = false
-+        init { isClickable = true }
++        init { isClickable = true; isFocusable = true }
 +        override fun performClick(): Boolean {
 +            super.performClick()
 +            val lp = bar.layoutParams as WindowManager.LayoutParams
@@ -364,7 +368,8 @@ index 0000000..713a82e
 +    fun update(guided: Boolean, frozen: Boolean, busy: Boolean, count: Int, label: String) {
 +        val mode = if (frozen) R.string.watch_paused else if (guided) R.string.watch_guided else R.string.watch_passive
 +        heading.setTextColor(if (guided || frozen) gold else mint)
-+        heading.text = service.getString(R.string.watch_header, service.getString(mode), count, label)
++        heading.text = service.resources.getQuantityString(R.plurals.watch_header, count,
++            service.getString(mode), count, label)
 +        switch.setText(if (guided) R.string.watch_passive else R.string.watch_guided)
 +        switch.visibility = if (frozen) View.GONE else View.VISIBLE
 +        switch.isEnabled = !busy
@@ -1044,15 +1049,18 @@ index 0000000..5d8ddde
 +    }
 +}
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
-index c6af807..9b70ca9 100644
+index c6af807..48d685b 100644
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -1,5 +1,14 @@
+@@ -1,5 +1,17 @@
  <resources>
      <string name="app_name">GameLearner</string>
 -    <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Screenshots are processed on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
 +    <string name="accessibility_description">GameLearner captures the selected game and performs the taps and swipes you request. Enable it only when you want to use game controls. Watch me observes game button clicks while you play. Guided mode receives and forwards the moves you draw. Saved examples and screenshot processing stay on your phone. The floating Stop button ends play. It does not control apps outside your selected game.</string>
-+    <string name="watch_header">%1$s · %2$d moves · tap or drag\n%3$s</string>
++    <plurals name="watch_header">
++        <item quantity="one">%1$s · %2$d move · tap or drag\n%3$s</item>
++        <item quantity="other">%1$s · %2$d moves · tap or drag\n%3$s</item>
++    </plurals>
 +    <string name="watch_save">Save %1$d</string>
 +    <string name="watch_passive">Watch</string>
 +    <string name="watch_guided">Guided</string>
