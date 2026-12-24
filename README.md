@@ -1,6 +1,19 @@
-# GameLearner 2.6 Alpha — Watch and Vision
+# GameLearner 2.6.1 Alpha — Active play and retries
 
 GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game you permit it to control, enable accessibility, then use it only where automation is allowed. Vision and learning run on the phone.
+
+## Getting Play moving
+
+1. Select your game. For Combo Game’s Yarn Loop, keep its default goal to use the dedicated spool solver. The other similarly named titles have separate profiles.
+2. Under **Settings → Play preferences**, enable **Learn automatically** and **Discover new controls and follow tutorials**. Keep **Review each suggested move** off for autonomous play. With review on, a suggestion waits until you tap **Do it** or **Skip**.
+3. Start **Play**. Supported buttons, movement instructions and the Combo Game solver work without a downloaded model. Add a local vision model for unfamiliar screens. Use **Watch me** to demonstrate controls the game does not label.
+
+### Changes in 2.6.1
+
+- Careful mode continues to use the on-device spool scanner without a vision model. Play checks split conveyor counters, looks more closely at small numbers and can recognize a nearly cleared board. One confirmed empty rack slot can accommodate an independent spool. The solver checks color and number again before dispatch. The status explains which information or space is missing.
+- A missed press gives a different visible move priority. Play can retry once on a freshly checked screen. A skipped suggestion, explicit correction or loss is not a missed press. A timed session can rescan without treating ordinary waits as errors.
+- Play can follow explicit swipe directions, use supported named buttons and recognize a free retry even when the game-over heading is unclear. A score increase at a consistent position can supply evidence of progress. A later defeat no longer penalizes the last four successful spools.
+- No random tapping. A full belt, unresolved linked spools, unrelated apps, ads and purchases remain off limits. Unidentified targets can still require a model or a demonstration. Visual clues and transferred control suggestions still require review.
 
 ## Changes in 2.6
 
@@ -68,7 +81,7 @@ When you press Play, GameLearner reads up to 12 completed learning runs for the 
 
 ## Build and checks
 
-The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Watch and Vision](patches/v26/watch-vision.patch) follows [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four screens under Robolectric, runs Android unit tests and lint, and checks the package name and version.
+The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Active play](patches/v261/active-play.patch) follows [Watch and Vision](patches/v26/watch-vision.patch), [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four screens under Robolectric, runs Android unit tests and lint, and checks the package name and version.
 
 Pushes to `codex/**` run the checks with a temporary debug key. Only `main` builds the update with the original signing certificate and uploads the installable APK. The editable source archive can be opened in Android Studio. Use JDK 17, Android SDK 36 and Build Tools 35.0.0. From the extracted Android project run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
 
