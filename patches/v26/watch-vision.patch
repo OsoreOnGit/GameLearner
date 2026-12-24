@@ -540,17 +540,24 @@ index 5c6dee0..92bca05 100644
          if(action.points.isEmpty())return false
          val path=action.points
 diff --git a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
-index 3e588d9..43e359d 100644
+index 3e588d9..2280dd1 100644
 --- a/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
 +++ b/app/src/main/java/app/gamelearner/agent/ExperienceStore.kt
-@@ -10,5 +10,5 @@ import org.json.JSONObject
+@@ -3,4 +3,6 @@ package app.gamelearner.agent
+ import android.content.ContentValues
+ import android.content.Context
++import android.database.Cursor
++import android.database.DatabaseUtils
+ import android.database.sqlite.SQLiteDatabase
+ import android.database.sqlite.SQLiteOpenHelper
+@@ -10,5 +12,5 @@ import org.json.JSONObject
  /** Local per-game memory. Learned rows persist; only old unscored observations are pruned. */
  class ExperienceStore(context: Context) :
 -    SQLiteOpenHelper(context.applicationContext, "game_learner_memory.db", null, 2) {
 +    SQLiteOpenHelper(context.applicationContext, "game_learner_memory.db", null, 3) {
 
      private data class Stored(val candidate: MemoryCandidate, val signature: FloatArray)
-@@ -46,12 +46,24 @@ class ExperienceStore(context: Context) :
+@@ -46,12 +48,24 @@ class ExperienceStore(context: Context) :
          )
          db.execSQL("CREATE INDEX experiences_scope ON experiences(game, goal, id)")
 +        createLinks(db)
@@ -577,7 +584,7 @@ index 3e588d9..43e359d 100644
 +        db.execSQL("CREATE INDEX restore_lookup ON experiences(game,goal,substr(visual_key,1,48))")
      }
 
-@@ -71,4 +83,16 @@ class ExperienceStore(context: Context) :
+@@ -71,4 +85,16 @@ class ExperienceStore(context: Context) :
          require(visualKey.isEmpty() || VisualKey.valid(visualKey))
          loadScope(game, goal)
 +        // A replay that still meets the original recognition thresholds keeps the
@@ -594,7 +601,7 @@ index 3e588d9..43e359d 100644
 +        }
          // Merge very close recurring state/action pairs rather than fill memory with duplicates.
          val existing = if (visualKey.isEmpty()) null else cache.firstOrNull {
-@@ -83,11 +107,16 @@ class ExperienceStore(context: Context) :
+@@ -83,11 +109,16 @@ class ExperienceStore(context: Context) :
              val id = existing.candidate.recall.id
              if (WatchPolicy.confirmed(source)) {
 -                // Preserve the original ID, run history and any veto if a player
@@ -618,7 +625,7 @@ index 3e588d9..43e359d 100644
 +                hintCache = null
              }
              return id
-@@ -138,5 +167,16 @@ class ExperienceStore(context: Context) :
+@@ -138,5 +169,16 @@ class ExperienceStore(context: Context) :
          db.beginTransaction()
          try {
 -            for (m in moves) ids += record(game, goal, m.signature, m.action, WatchPolicy.SOURCE, m.key)
@@ -636,29 +643,36 @@ index 3e588d9..43e359d 100644
 +            }
              db.setTransactionSuccessful()
          } finally {
-@@ -146,4 +186,35 @@ class ExperienceStore(context: Context) :
+@@ -146,4 +188,42 @@ class ExperienceStore(context: Context) :
      }
 
++    private inline fun <T> SQLiteDatabase.withRows(
++        sql: String, args: Array<String>, read: (Cursor) -> T,
++    ): T {
++        val rows = rawQuery(sql,args)
++        return try { read(rows) } finally { rows.close() }
++    }
++
 +    // Every step still needs its own eligible visual match. A link can only rank those matches.
 +    internal fun nextMoves(game: String,goal: String,previous: Long): List<Long> {
 +        if (previous <= 0) return emptyList()
 +        val ids = mutableListOf<Long>()
-+        readableDatabase.rawQuery("SELECT w.next_id FROM watch_next w JOIN experiences a ON a.id=w.first_id " +
++        readableDatabase.withRows("SELECT w.next_id FROM watch_next w JOIN experiences a ON a.id=w.first_id " +
 +            "JOIN experiences b ON b.id=w.next_id WHERE w.first_id=? AND a.game=? AND a.goal=? " +
 +            "AND b.game=a.game AND b.goal=a.goal AND a.bad=0 AND b.bad=0 AND a.good>0 AND b.good>0 " +
 +            "AND b.auto_bad<b.auto_good+2 ORDER BY w.seen DESC,w.next_id DESC LIMIT 12",
-+            arrayOf(previous.toString(),game,goal)).use { c -> while(c.moveToNext()) ids.add(c.getLong(0)) }
++            arrayOf(previous.toString(),game,goal)) { c -> while(c.moveToNext()) ids.add(c.getLong(0)) }
 +        return ids
 +    }
 +
-+    internal fun clueCount(game:String,goal:String): Int = readableDatabase.rawQuery(
++    internal fun clueCount(game:String,goal:String): Int = DatabaseUtils.longForQuery(readableDatabase,
 +        "SELECT COUNT(*) FROM experiences WHERE game=? AND goal=? AND source=? AND good=0 AND bad=0",
-+        arrayOf(game,goal,ButtonSignals.SOURCE)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
++        arrayOf(game,goal,ButtonSignals.SOURCE)).toInt()
 +
-+    internal fun linkCount(game:String,goal:String): Int = readableDatabase.rawQuery(
++    internal fun linkCount(game:String,goal:String): Int = DatabaseUtils.longForQuery(readableDatabase,
 +        "SELECT COUNT(*) FROM watch_next w JOIN experiences a ON a.id=w.first_id JOIN experiences b ON b.id=w.next_id " +
 +        "WHERE a.game=? AND a.goal=? AND a.good>0 AND a.bad=0 AND b.good>0 AND b.bad=0 AND b.auto_bad<b.auto_good+2",
-+        arrayOf(game,goal)).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
++        arrayOf(game,goal)).toInt()
 +
 +    internal fun repeatedControl(game: String, goal: String, aspect: Float, scene: GameContext,
 +                                 rejected: (GameAction) -> Boolean): GameAction? {
@@ -672,14 +686,14 @@ index 3e588d9..43e359d 100644
 +
      internal fun watchedHints(game: String, goal: String): String {
          loadScope(game, goal)
-@@ -201,5 +272,5 @@ class ExperienceStore(context: Context) :
+@@ -201,5 +281,5 @@ class ExperienceStore(context: Context) :
                      fun long(name: String) = cursor.getLong(cursor.getColumnIndexOrThrow(name))
                      fun count(name: String) = long(name).coerceIn(0, 1_000_000).toInt()
 -                    val recall = Recall(long("id"), GameAction.parse(str("action")), 0.0,
 +                    val recall = Recall(long("id"), GameAction.fromMemory(str("action")), 0.0,
                          count("good"), count("bad"), str("source"),
                          str("outcome").takeIf { it in OUTCOMES } ?: "unknown",
-@@ -268,13 +339,13 @@ class ExperienceStore(context: Context) :
+@@ -268,13 +348,13 @@ class ExperienceStore(context: Context) :
          val result = mutableListOf<ControlPoint>()
          readableDatabase.rawQuery("SELECT action,signature,source FROM experiences " +
 -            "WHERE game=? AND goal=? AND good>0 AND bad=0 ORDER BY id DESC LIMIT 80",
@@ -696,7 +710,7 @@ index 3e588d9..43e359d 100644
 +                            action.totalMs, c.getString(2) == WatchPolicy.SOURCE,action.second?.points.orEmpty())
                  }.getOrNull()
                  if (point != null) result.add(point)
-@@ -307,22 +378,26 @@ class ExperienceStore(context: Context) :
+@@ -307,22 +387,26 @@ class ExperienceStore(context: Context) :
          writableDatabase.delete("experiences", "game = ?", arrayOf(game))
          invalidateCache()
 -        invalidateCache()
@@ -735,7 +749,7 @@ index 3e588d9..43e359d 100644
 +                        put("action", JSONObject(GameAction.fromMemory(str("action")).toJson()))
                          put("source", str("source"))
                          put("human_good", long("good"))
-@@ -333,41 +408,40 @@ class ExperienceStore(context: Context) :
+@@ -333,41 +417,40 @@ class ExperienceStore(context: Context) :
                          put("visual_key", str("visual_key"))
                          put("created_at_ms", long("created_at"))
 -                    })
@@ -760,9 +774,9 @@ index 3e588d9..43e359d 100644
 -        }.toString(2)
 +            out.write("],\"links\":[")
 +            comma = false
-+            db.rawQuery("SELECT w.first_id,w.next_id,w.seen FROM watch_next w " +
++            db.withRows("SELECT w.first_id,w.next_id,w.seen FROM watch_next w " +
 +                "JOIN experiences a ON a.id=w.first_id JOIN experiences b ON b.id=w.next_id " +
-+                "WHERE a.game=? AND a.game=b.game AND a.goal=b.goal", arrayOf(game)).use { c ->
++                "WHERE a.game=? AND a.game=b.game AND a.goal=b.goal", arrayOf(game)) { c ->
 +                while(c.moveToNext()) {
 +                    if (comma) out.write(",")
 +                    out.write(JSONObject().put("from",c.getLong(0)).put("to",c.getLong(1)).put("seen",c.getInt(2)).toString())
@@ -805,14 +819,14 @@ index 3e588d9..43e359d 100644
 +                val parsed=GameAction.fromMemory(row.getJSONObject("action").toString())
                  require(parsed.kind in setOf("tap","hold","swipe")) { "Backup contains an invalid gesture." }
                  val action=parsed.toJson()
-@@ -375,5 +449,5 @@ class ExperienceStore(context: Context) :
+@@ -375,5 +458,5 @@ class ExperienceStore(context: Context) :
                  require(key.isEmpty()||VisualKey.valid(key)) { "Backup contains an invalid visual key." }
                  fun count(name:String):Int{
 -                    val n=row.optLong(name,0L)
 +                    val n = if (row.has(name)) row.get(name).toString().toLongOrNull() ?: throw IllegalArgumentException("Invalid counter") else 0L
                      require(n in 0L..1000000L) { "Invalid evidence counter." }
                      return n.toInt()
-@@ -387,29 +461,51 @@ class ExperienceStore(context: Context) :
+@@ -387,29 +470,51 @@ class ExperienceStore(context: Context) :
                  val outcome=row.optString("observed_outcome","unknown")
                  require(outcome in OUTCOMES) { "Invalid outcome." }
 -                val match=arrayOf(game,goal,sig,action,key)
@@ -849,9 +863,9 @@ index 3e588d9..43e359d 100644
 +                val seen = row.getInt("seen")
 +                require(seen in 1..1_000_000)
 +                val lookup = arrayOf(row.getLong("from").toString(),row.getLong("to").toString(),game)
-+                db.rawQuery("SELECT a.id,b.id FROM imported_ids x JOIN experiences a ON x.local_id=a.id " +
++                db.withRows("SELECT a.id,b.id FROM imported_ids x JOIN experiences a ON x.local_id=a.id " +
 +                    "JOIN imported_ids y ON y.old_id=?2 JOIN experiences b ON b.id=y.local_id " +
-+                    "WHERE x.old_id=?1 AND a.game=?3 AND a.game=b.game AND a.goal=b.goal",lookup).use { c ->
++                    "WHERE x.old_id=?1 AND a.game=?3 AND a.game=b.game AND a.goal=b.goal",lookup) { c ->
 +                    require(c.moveToFirst()) { "Invalid lesson link." }
 +                    val a=c.getLong(0)
 +                    val b=c.getLong(1)
@@ -1892,10 +1906,10 @@ index 0282958..8ef5dff 100644
      <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
          <item name="android:fontFamily">sans</item>
 diff --git a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
-index 8dc0106..8e4240f 100644
+index 8dc0106..0485803 100644
 --- a/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
 +++ b/app/src/test/java/app/gamelearner/ConsoleUiTest.kt
-@@ -214,4 +214,128 @@ class ConsoleUiTest {
+@@ -214,4 +214,140 @@ class ConsoleUiTest {
      }
 
 +    @Test fun preciseDemoReplacesAiAndNeighboringButtonsRemainDistinct() {
@@ -1999,26 +2013,38 @@ index 8dc0106..8e4240f 100644
 +        }
 +    }
 +
-+    @Test fun streamsOverTenThousandEntriesAndTwentyFourMiB() {
++    @Test fun restoresOverTenThousandCompleteEntriesAndTwentyFourMiB() {
 +        val file = File.createTempFile("large-memory",".json",app.cacheDir)
 +        try {
-+            file.bufferedWriter().use { out ->
-+                out.write("""{"format":"game-learner-experience","game":"$target","version":3,"descriptor":"rgb-grid8-hist16-aspect-v1","experiences":[""")
-+                for (id in 1..10001) {
-+                    if (id>1) out.write(",")
-+                    out.write("""{"id":$id,"visual_key":"$key"}""")
++            ExperienceStore(app).use { db ->
++                db.saveLesson(target,goal,listOf(WatchExample(signature,key,tap)))
++                val row = org.json.JSONObject(db.exportJson(target))
++                    .getJSONArray("experiences").getJSONObject(0).apply {
++                        remove("id")
++                        remove("visual_key")
++                    }.toString().dropLast(1)
++                db.delete(target)
++                val suffix = key.drop(6)
++                file.bufferedWriter().use { out ->
++                    out.write("""{"format":"game-learner-experience","game":"$target","version":3,"descriptor":"rgb-grid8-hist16-aspect-v1","experiences":[""")
++                    for (id in 1..10001) {
++                        if (id>1) out.write(",")
++                        val prefix = id.toString(16).padStart(6,'0')
++                        out.write(row)
++                        out.write(""","id":$id,"visual_key":"$prefix$suffix"}""")
++                    }
++                    out.write("""],"links":[]}""")
 +                }
-+                out.write("""],"links":[]}""")
++                assertTrue(file.length() > 24L*1024*1024)
++                file.bufferedReader().use { input ->
++                    assertEquals(10001,db.readBackup(target,input))
++                }
 +            }
-+            assertTrue(file.length() > 24L*1024*1024)
-+            var count = 0
-+            file.bufferedReader().use { input ->
-+                MemoryBackup.read(input,target,{ obj ->
-+                    assertEquals(++count,obj.getInt("id"))
-+                    assertEquals(key,obj.getString("visual_key"))
-+                },{ fail("no links expected") })
++            ExperienceStore(app).use { db ->
++                assertEquals(10001,db.count(target))
++                assertEquals(10001,db.stats(target).watched)
++                assertEquals(80,db.confirmedControls(target,goal).size)
 +            }
-+            assertEquals(10001,count)
 +        } finally { file.delete() }
 +    }
 +
