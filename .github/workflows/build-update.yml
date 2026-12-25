@@ -183,7 +183,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo '2956cb22a23586cbb2990c0b44c189d3b64a8496e5ebef01b281fc4dcf509e42  patches/v29/color-agent.patch' | sha256sum --check
+          echo 'e59bd1479d86070d200c01ec6b5a9e46977ca92f4154b339b3b22d8c6dfd3a0d  patches/v29/color-agent.patch' | sha256sum --check
           patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v29/color-agent.patch
           patch --batch --fuzz=0 -p1 -d GameLearner < patches/v29/color-agent.patch
           grep -Fq 'versionCode = 30' GameLearner/app/build.gradle.kts

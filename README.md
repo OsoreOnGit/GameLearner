@@ -12,7 +12,9 @@ With your game selected, choose **Ask GameLearner** on Home or **Ask** on the fl
 - For a broader instruction with an installed local vision model, try “plan how to reach the platform”. Review the suggestion. **Do it** approves one move. **Skip** cancels it. Missing targets and unsupported commands never start unrestricted play.
 - After the move, GameLearner checks the next screen and pauses. Rate uncertain results with **Last good** or **Last wrong**. A rating also updates the corresponding playlist entry. Press **Play** to resume Autoplay.
 
-Autoplay can now try a bounded set of moves on repeated colored pieces with a game counter or a well-aligned multicolor grid. It offers less certain shapes for review. It checks the color again before touching and uses the color and screen region to compare results across runs. A changed shape alone is inconclusive. Failed inputs and unclear results can shift priority to a different control. This is an experimental heuristic. Check the captured frame and the proposed target, particularly in games with ads or animated backgrounds.
+Autoplay can now try a bounded set of moves on repeated colored pieces with a game counter or a well-aligned multicolor grid. It offers less certain shapes for review. It checks the color again before touching and uses the color and screen region to compare results across runs. GameLearner records a local reaction when the target changes while at least two other landmarks remain in place. A score increase in the same part of the screen can then confirm progress. A changed shape alone stays inconclusive. Failed inputs and unclear results can shift priority to a different control. This is an experimental heuristic. Check the captured frame and the proposed target, particularly in games with ads or animated backgrounds.
+
+To test the capture and touch path on your device, open **Practice** from Home. The green target should move. Use **Ask → Colors**, then type “tap green” to test a single move. Practice checks that the next green target is at a new position and keeps this diagnostic separate from your game history.
 
 ## First run in 2.9
 
