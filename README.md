@@ -1,8 +1,20 @@
-# GameLearner 2.8 Alpha — Vision and movement
+# GameLearner 2.9 Alpha — Ask GameLearner
 
 GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game you permit it to control, enable accessibility, then use it only where automation is allowed. Vision and learning run on the phone.
 
-## First run in 2.8
+## Try a move or ask a question
+
+With your game selected, choose **Ask GameLearner** on Home or **Ask** on the floating controls. Play pauses while you type. Questions and commands use an on-device English parser. The three question buttons work without a model.
+
+- **Colors** scans the game crop. It shows the dominant colors, counts distinct shapes and lists their approximate positions. **Tools → Check vision** lets you tap the still frame to inspect a color and hex value. A color can be present without being a playable control.
+- **Why?** explains the latest decision or wait. **Learned** summarizes completed, learning-enabled runs for this game and goal. You can inspect individual outcomes in **Playlists**.
+- Use **Try one move**, or type “tap the leftmost red piece”, “hold jump”, “move left” or “drag red to blue”. Color names select shapes by hue and position. Object nouns such as “piece” cannot prove what the shape represents. In the supported spool puzzle, “tap blue spool” checks the exposed yarn and space first. A one-off board swipe does not change your saved input mode.
+- For a broader instruction with an installed local vision model, try “plan how to reach the platform”. Review the suggestion. **Do it** approves one move. **Skip** cancels it. Missing targets and unsupported commands never start unrestricted play.
+- After the move, GameLearner checks the next screen and pauses. Rate uncertain results with **Last good** or **Last wrong**. A rating also updates the corresponding playlist entry. Press **Play** to resume Autoplay.
+
+Autoplay can now try a bounded set of moves on repeated colored pieces with a game counter or a well-aligned multicolor grid. It offers less certain shapes for review. It checks the color again before touching and uses the color and screen region to compare results across runs. A changed shape alone is inconclusive. Failed inputs and unclear results can shift priority to a different control. This is an experimental heuristic. Check the captured frame and the proposed target, particularly in games with ads or animated backgrounds.
+
+## First run in 2.9
 
 Select an installed game on Home, enable game controls, then tap **Autoplay**. Open the playable board in the selected game. The panel reports the image source, frames received, control candidates found and touches completed by Android. A completed touch does not prove that the game acted on it. Progress requires separate evidence. **Activity log** on Home shows recent decisions while the service remains active. Check its contents before sharing.
 
@@ -111,7 +123,7 @@ When you press Play, GameLearner reads up to 12 completed learning runs for the 
 
 ## Build and checks
 
-The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Vision and movement](patches/v28/vision-studio.patch) follows [Autoplay and playlists](patches/v27/game-playlists.patch) and [Active play](patches/v261/active-play.patch), [Watch and Vision](patches/v26/watch-vision.patch), [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four tabs and playlist under Robolectric, runs Android unit tests and lint, and checks the package name and version.
+The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Ask GameLearner](patches/v29/color-agent.patch) follows [Vision and movement](patches/v28/vision-studio.patch), [Autoplay and playlists](patches/v27/game-playlists.patch) and [Active play](patches/v261/active-play.patch), [Watch and Vision](patches/v26/watch-vision.patch), [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four tabs and playlist under Robolectric, runs Android unit tests and lint, and checks the package name and version.
 
 Pushes to `codex/**` run the checks with a temporary debug key. Only `main` builds the update with the original signing certificate and uploads the installable APK. The editable source archive can be opened in Android Studio. Use JDK 17, Android SDK 36 and Build Tools 35.0.0. From the extracted Android project run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
 
