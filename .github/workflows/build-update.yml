@@ -173,7 +173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo '99fb4959ad5f9df8d73fcbcc42508d60a9d640d3cc0eafb5ae9b707359827442  patches/v28/vision-studio.patch' | sha256sum --check
+          echo '26236814e3bcdc0d89b793978f2a5317f02ddd0afbd3cbdb8268e21189678756  patches/v28/vision-studio.patch' | sha256sum --check
           echo 'f9cc307e6003bf88162ad2f836d9a4a211429b68e5c339da2b3919adceafc52b  patches/v28/engage.mp3' | sha256sum --check
           patch --batch --dry-run --fuzz=0 -p1 -d GameLearner < patches/v28/vision-studio.patch
           patch --batch --fuzz=0 -p1 -d GameLearner < patches/v28/vision-studio.patch
