@@ -1,6 +1,18 @@
-# GameLearner 2.7 Alpha — Autoplay and playlists
+# GameLearner 2.8 Alpha — Vision and movement
 
 GameLearner is an experimental Android ARM64 gameplay assistant. Enroll a game you permit it to control, enable accessibility, then use it only where automation is allowed. Vision and learning run on the phone.
+
+## First run in 2.8
+
+Select an installed game on Home, enable game controls, then tap **Autoplay**. Open the playable board in the selected game. The panel reports the image source, frames received, control candidates found and touches completed by Android. A completed touch does not prove that the game acted on it. Progress requires separate evidence. **Activity log** on Home shows recent decisions while the service remains active. Check its contents before sharing.
+
+- **Automatic** can try visible buttons, regular match-three layouts, supported spool layouts and a recognized lower-left movement stick. It checks controls again on a fresh image before moving. An unlabeled icon can trigger a review prompt. Skip it if uncertain.
+- **Input mode → Swipe board** is a per-game choice for games controlled by swiping across the middle. Enable it only on a game where those gestures make sense. It also requires visible board detail and checks for unsafe targets. Revert to Automatic for other control layouts.
+- **See frame** pauses to inspect the captured image. **Show move** lets you demonstrate a control. For games with unfamiliar mechanics, use a local vision model or **Watch me**. Open Settings to check discovery, learning and review preferences.
+- **Live display** starts an optional MediaProjection session with Android consent each time. Choose the entire display. This can include notifications and private content. Hide those first. While sharing, GameLearner requests frames only for a verified foreground game, hides its controls and crops to the game before analysis. Images are processed in memory. No video or audio is recorded. Stop from the floating panel, system sharing control or notification. Leaving the game ends sharing after a short focus grace period. Pause suspends Autoplay but can leave sharing active until Stop. A stopped stream needs fresh consent. Ordinary Autoplay needs no screen sharing.
+- **Feedback** offers an animated game scene, new start cue, haptics and existing result cues. Reduce motion and sound settings apply to the new controls.
+
+Game rendering and model acceleration are independent. GPU and CPU games can both expose their graphics through Android capture. Protected content, occlusions, unsupported layouts, unusual display scaling, time-sensitive actions and unseen game rules can still prevent play. Check the preview before depending on automation.
 
 ## Getting Play moving
 
@@ -97,7 +109,7 @@ When you press Play, GameLearner reads up to 12 completed learning runs for the 
 
 ## Build and checks
 
-The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Autoplay and playlists](patches/v27/game-playlists.patch) and three checked sound assets follow [Active play](patches/v261/active-play.patch), [Watch and Vision](patches/v26/watch-vision.patch), [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four tabs and playlist under Robolectric, runs Android unit tests and lint, and checks the package name and version.
+The repository reconstructs the Android project from the original 0.2 archive and the ordered patches in [build-update.yml](.github/workflows/build-update.yml). [Vision and movement](patches/v28/vision-studio.patch) follows [Autoplay and playlists](patches/v27/game-playlists.patch) and [Active play](patches/v261/active-play.patch), [Watch and Vision](patches/v26/watch-vision.patch), [Game Dashboard](patches/v25/dashboard.patch), [Watch Me](patches/v24/watch.patch), [Game Vision](patches/v23/vision.patch) and [Session Memory](patches/v22/session-memory.patch). The workflow verifies the patch checksum, exercises the SQLite query against the production schema, renders the four tabs and playlist under Robolectric, runs Android unit tests and lint, and checks the package name and version.
 
 Pushes to `codex/**` run the checks with a temporary debug key. Only `main` builds the update with the original signing certificate and uploads the installable APK. The editable source archive can be opened in Android Studio. Use JDK 17, Android SDK 36 and Build Tools 35.0.0. From the extracted Android project run `./gradlew testDebugUnitTest lintDebug assembleDebug`.
 
